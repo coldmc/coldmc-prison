@@ -81,14 +81,32 @@ public final class PrisonCheck {
         assert rules.templates.keySet().equals(prison.raids.keySet());
         assert rules.maxActive==3;
         var templates = YamlConfiguration.loadConfiguration(new File("mythic/coldmc_prison_raids.yml"));
+        var pack = YamlConfiguration.loadConfiguration(new File("mythic/Packs/PrisonWorldVariants/Mobs/world_variants.yml"));
+        assert pack.getKeys(false).size() == 10 && templates.getKeys(false).size() == 10;
         for (Raid raid : prison.raids.values()) {
             String base = rules.templates.get(raid.id), boosted = rules.raidTemplate(raid);
-            assert templates.getDouble(base + ".Health") > 0;
-            assert templates.getDouble(boosted + ".Health") == templates.getDouble(base + ".Health") * 10;
-            assert templates.getDouble(boosted + ".Damage") == templates.getDouble(base + ".Damage");
-            assert !templates.contains(boosted + ".Skills") && !templates.contains(boosted + ".BossBar");
+            assert boosted.equals("worldvariant_" + base) && !templates.contains(boosted);
+            assert templates.getDouble(base + ".Health") > 0 && templates.getDouble(base + ".Damage") > 0;
+            assert pack.getDouble(boosted + ".Health") == templates.getDouble(base + ".Health") * 10;
+            assert pack.getDouble(boosted + ".Damage") == templates.getDouble(base + ".Damage") * 2;
+            assert pack.getDouble(boosted + ".Options.Scale") == 4 && !templates.contains(base + ".Options.Scale");
+            assert !pack.contains(boosted + ".Skills") && !pack.contains(boosted + ".BossBar");
+            String type = pack.getString(boosted + ".Type");
+            assert type.equals(templates.getString(base + ".Type"));
+            Raid.Space space = Raid.Space.forType(type);
+            assert space.height() >= (type.equals("SPIDER") ? 3.6 : type.equals("ZOGLIN") ? 5.6 : 7.8);
+            assert space.radius() >= (type.equals("SPIDER") || type.equals("ZOGLIN") ? 2.8 : 1.2);
         }
-        System.out.println("PASS: 10 raid templates with 10x authoritative health and no duplicate damage scaling.");
+        Set<String> chunks = new HashSet<>();
+        World sparse = stub(World.class,(obj,method,args) -> {
+            String key = args[0] + "," + args[1];
+            chunks.add(key);
+            return !key.equals("1,1");
+        }, "isChunkLoaded");
+        assert !Raid.Space.forType("SPIDER").loaded(sparse,13,13);
+        assert chunks.size()==4;
+        assert Raid.Space.forType("ZOMBIE").loaded(sparse,13,13);
+        System.out.println("PASS: all worldvariant_ copies have 10x HP, 2x damage, scale 4 and size-aware loaded chunk checks.");
         for(Raid r:prison.raids.values()){
             assert p.available(r) && q.available(r);
             Rules.Loot preview=rules.cache(first.getUniqueId(),r,p.day);

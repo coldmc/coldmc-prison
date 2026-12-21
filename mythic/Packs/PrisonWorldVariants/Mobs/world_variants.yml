@@ -1,0 +1,317 @@
+# World bosses. Generated from the normal guardians by Prison/tools/raid_templates.py.
+
+# Copy of PrisonSporekeeper
+worldvariant_PrisonSporekeeper:
+  Type: ZOMBIE
+  Display: '&6Sporekeeper'
+  Health: 300
+  Damage: 8
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - RED_MUSHROOM_BLOCK HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonVaultSentinel
+worldvariant_PrisonVaultSentinel:
+  Type: VINDICATOR
+  Display: '&6Vault Sentinel'
+  Health: 320
+  Damage: 10
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - CYAN_STAINED_GLASS HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonRuneWarden
+worldvariant_PrisonRuneWarden:
+  Type: VINDICATOR
+  Display: '&6Rune Warden'
+  Health: 480
+  Damage: 12
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - AMETHYST_BLOCK HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonHollowKnight
+worldvariant_PrisonHollowKnight:
+  Type: ZOMBIE
+  Display: '&6Hollow Knight'
+  Health: 400
+  Damage: 12
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - CARVED_PUMPKIN HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonSunFang
+worldvariant_PrisonSunFang:
+  Type: SPIDER
+  Display: '&6Sun Fang'
+  Health: 280
+  Damage: 8
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonDuneReaver
+worldvariant_PrisonDuneReaver:
+  Type: ZOMBIE
+  Display: '&6Dune Reaver'
+  Health: 180
+  Damage: 2
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - SANDSTONE HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonTideCaptain
+worldvariant_PrisonTideCaptain:
+  Type: DROWNED
+  Display: '&6Tide Captain'
+  Health: 550
+  Damage: 14
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - CHAINMAIL_HELMET HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonCinderTusks
+worldvariant_PrisonCinderTusks:
+  Type: ZOGLIN
+  Display: '&6Cinder Tusks'
+  Health: 340
+  Damage: 8
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonMazeKeeper
+worldvariant_PrisonMazeKeeper:
+  Type: VINDICATOR
+  Display: '&6Maze Keeper'
+  Health: 600
+  Damage: 16
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - CHISELED_STONE_BRICKS HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players
+
+# Copy of PrisonCrimsonRegent
+worldvariant_PrisonCrimsonRegent:
+  Type: VINDICATOR
+  Display: '&6Crimson Regent'
+  Health: 600
+  Damage: 16
+  Options:
+    PreventSunburn: true
+    PreventOtherDrops: true
+    PreventRandomEquipment: true
+    PreventItemPickup: true
+    PreventTransformation: true
+    PreventLeashing: true
+    PreventRenaming: true
+    PreventJockeyMounts: true
+    Despawn: false
+    FollowRange: 28
+    MovementSpeed: 0.26
+    KnockbackResistance: 0.45
+    Scale: 4.0
+  Drops: []
+  Equipment:
+  - NETHER_WART_BLOCK HEAD
+  AIGoalSelectors:
+  - 0 clear
+  - 1 meleeattack
+  - 2 movetowardstarget
+  - 3 randomstroll
+  AITargetSelectors:
+  - 0 clear
+  - 1 players

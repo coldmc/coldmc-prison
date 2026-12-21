@@ -82,7 +82,7 @@ final class Rules {
 
     String raidTemplate(Raid raid) {
         String base = templates.get(raid.id);
-        return base == null || base.isBlank() ? null : base + "Raid";
+        return base == null || base.isBlank() ? null : "worldvariant_" + base;
     }
 
     static int day(long now) { return (int) Math.floorDiv(now, 86400000L); }

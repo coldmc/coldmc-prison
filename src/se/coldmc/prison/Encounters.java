@@ -108,14 +108,24 @@ final class Encounters implements Listener {
         if (raids.containsKey(r) || raids.size() >= game.rules.maxActive || remaining(w, r, System.currentTimeMillis()) > 0)
             return status(r);
         String kind = game.rules.raidTemplate(r);
-        if (kind == null || !Hooks.mythicExists(kind)) return "§cMissing MythicMobs template for " + r.name;
+        String type = Hooks.mythicType(kind);
+        if (type == null) return "§cMissing MythicMobs template for " + r.name;
         Location near = here.get(plugin.rnd.nextInt(here.size())).getLocation();
-        Location spot = plugin.spot(w, r, near);
+        Raid.Space space = Raid.Space.forType(type);
+        Location spot = plugin.spot(w, r, near, space);
         if (spot == null) return "§7No clear, loaded ground nearby.";
         Entity mob = Hooks.mythic(kind, spot);
         if (!(mob instanceof LivingEntity boss) || !boss.isValid() || boss.isDead()) {
             if (mob != null) mob.remove();
             return "§cCould not create " + kind;
+        }
+        // Scale is absolute. Some adapters apply the template one tick later.
+        AttributeInstance scale = boss.getAttribute(Attribute.SCALE);
+        if (scale != null && scale.getBaseValue() != 4.0) scale.setBaseValue(4.0);
+        if (scale == null || Math.abs(scale.getValue() - 4.0) > .001
+                || !space.at(spot).contains(boss.getBoundingBox())) {
+            boss.remove();
+            return "§cIncompatible size for " + kind;
         }
         boss.setPersistent(false);
         boss.setRemoveWhenFarAway(false);
@@ -134,7 +144,7 @@ final class Encounters implements Listener {
             e.setCancelled(true);
     }
 
-    // One multiplier for both direct and attributed indirect damage. Never also scale attack attributes.
+    // The Mythic variant already has 2x damage. Only enforce the encounter boundary here.
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void outgoing(EntityDamageByEntityEvent e) {
         if (raids.isEmpty()) return;
@@ -143,7 +153,6 @@ final class Encounters implements Listener {
         Fight f = fights.get(source.getUniqueId());
         if (f == null || !(f.home instanceof Raid)) return;
         if (game.at(e.getEntity().getLocation()) != f.home) e.setCancelled(true);
-        else e.setDamage(e.getDamage() * 2);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

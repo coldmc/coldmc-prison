@@ -41,14 +41,15 @@ Monday. Switching character profiles on the same account does not refresh reward
 
 ## Installing the raid encounters
 
-Install `mythic/coldmc_prison_raids.yml` into `plugins/MythicMobs/Mobs/` alongside
-the jar update. The file contains ten lightweight variants of existing melee templates.
+Install the normal guardians from `mythic/coldmc_prison_raids.yml` into
+`plugins/MythicMobs/Mobs/`. Copy the complete `mythic/Packs/PrisonWorldVariants/`
+folder into `plugins/MythicMobs/Packs/` alongside the jar update.
 Run `/usr/bin/python3 tools/raid_templates.py [server-directory]` with PyYAML to regenerate
-them after a base rebalance. Each uses base stats without story tags, skill timers or
-summons. For each base ID the generator also creates an ID ending in `Raid` with 10× the base
-health. MythicMobs owns that health from spawn onwards. Prison doubles attributed
-damage only for the active raid encounter.
-Regular prison guardians keep base stats. A missing template leaves the raid accessible.
+both sets after a base rebalance. Each base ID in `gameplay.yml` maps to a separate
+`worldvariant_<id>` mob. Each copy declares 10× health, 2× damage and a Minecraft
+scale of 4.0. The pack omits quest hooks, repeating skill timers and minions.
+Prison checks the full scaled hitbox before spawning and never force-loads terrain.
+Regular prison guardians keep base stats and size. Missing templates leave raids accessible.
 Use `/prison raid status [id]` to check availability and `/prison raid boss <id>` to
 attempt an immediate spawn using the same safety checks, limits and cooldowns.
 

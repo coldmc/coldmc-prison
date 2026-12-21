@@ -308,7 +308,7 @@ public final class Prison extends JavaPlugin implements Listener {
         boolean elite = !m.elite.isEmpty() && rnd.nextDouble() < getConfig().getDouble("elite-chance", 0.04);
         if (elite && n > 0) n = 1;
         for (int i = 0; i < n; i++) {
-            Location at = spot(w, m, here.get(rnd.nextInt(here.size())).getLocation());
+            Location at = spot(w, m, here.get(rnd.nextInt(here.size())).getLocation(), null);
             if (at == null) continue;
             String kind = elite ? m.elite : m.mobs.isEmpty() ? null : m.mobs.get(rnd.nextInt(m.mobs.size()));
             Entity e = spawn(kind, at);
@@ -334,16 +334,13 @@ public final class Prison extends JavaPlugin implements Listener {
     }
 
     /** A free spot 6-14 blocks from the player, inside the box, outside the cube, on solid ground. */
-    Location spot(World w, Dungeon m, Location near) {
+    Location spot(World w, Dungeon m, Location near, Raid.Space space) {
         for (int t = 0; t < 12; t++) {
             double a = rnd.nextDouble() * Math.PI * 2, d = 6 + rnd.nextDouble() * 8;
             int x = near.getBlockX() + (int) Math.round(Math.cos(a) * d), z = near.getBlockZ() + (int) Math.round(Math.sin(a) * d);
             if (x <= m.boxMin[0] + 1 || x >= m.boxMax[0] - 1 || z <= m.boxMin[2] + 1 || z >= m.boxMax[2] - 1
                     || !w.isChunkLoaded(x >> 4, z >> 4)) continue;
-            if (m instanceof Raid && (!w.isChunkLoaded((x - 1) >> 4, (z - 1) >> 4)
-                    || !w.isChunkLoaded((x + 1) >> 4, (z + 1) >> 4)
-                    || !w.isChunkLoaded((x + 1) >> 4, (z - 1) >> 4)
-                    || !w.isChunkLoaded((x - 1) >> 4, (z + 1) >> 4))) continue;
+            if (space != null && !space.loaded(w, x, z)) continue;
             for (int y = Math.min(near.getBlockY() + 4, m.boxMax[1] - 3);
                  y >= Math.max(near.getBlockY() - 6, m.boxMin[1] + 2); y--) {
                 Block feet = w.getBlockAt(x, y, z);
@@ -353,10 +350,8 @@ public final class Prison extends JavaPlugin implements Listener {
                     Location l = feet.getLocation().add(0.5, 0, 0.5);
                     if (m instanceof Mine mine) {
                         if (!mine.inCube(l)) return l;
-                    } else if (l.distanceSquared(m.spawnAt(w)) >= 36
-                            && !feet.getRelative(0, 1, 0).isLiquid()
-                            && !w.hasCollisionsIn(new BoundingBox(x - .3, y, z - .3, x + 1.3, y + 2.45, z + 1.3))
-                            && w.hasCollisionsIn(Dungeon.playerSpace(l).shift(0, -.01, 0))) return l;
+                    } else if (m instanceof Raid raid && space != null
+                            && !feet.getRelative(0, 1, 0).isLiquid() && raid.clear(l, space)) return l;
                     break;
                 }
             }

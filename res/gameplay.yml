@@ -34,8 +34,8 @@ world-boss:
   cooldown-minutes: 45
   idle-seconds: 60
   reward-gold: 3
-  # Base Mythic IDs for the editor. Each raid uses the matching <id>Raid template
-  # with 10x base health. Prison doubles damage on that encounter only.
+  # Base Mythic IDs for the editor. Each raid uses worldvariant_<id> in
+  # Packs/PrisonWorldVariants with 10x health, 2x damage and minecraft:scale 4.0.
   templates:
     mushroom_hollow: PrisonSporekeeper
     cyan_vault: PrisonVaultSentinel

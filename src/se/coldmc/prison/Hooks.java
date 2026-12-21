@@ -46,6 +46,16 @@ final class Hooks {
         }
     }
 
+    static String mythicType(String id) {
+        if (id == null || !on("MythicMobs")) return null;
+        try {
+            var mob = io.lumine.mythic.bukkit.MythicBukkit.inst().getMobManager().getMythicMob(id);
+            return mob.isEmpty() ? null : mob.get().getEntityTypeString();
+        } catch (LinkageError | RuntimeException ex) {
+            return null;
+        }
+    }
+
     static boolean mythicExists(String id) {
         if (!on("MythicMobs")) return false;
         try {
