@@ -4,6 +4,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
+import org.bukkit.util.BoundingBox;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,13 +13,11 @@ import java.util.Set;
 import java.util.UUID;
 
 /** One prison: where its schematic goes, its mining cube, its barrier box and its dungeon. */
-final class Mine {
-    final String id, name, symbol, theme, schematic, newMaterial, elite;
+final class Mine extends Dungeon {
+    final String symbol, theme, newMaterial, elite;
     final int index;
-    final int[] paste, boxMin, boxMax;
     int[] cubeMin, cubeMax;          // the owner's cube (overrides.yml), null until he marks one
     final int[] autoMin, autoMax;    // the automatic cube of 2026-11-24, kept only so it can be undone
-    final double[] spawn;
     final List<String[]> mix = new ArrayList<>();      // [block, weight]
     final List<String[]> tiles = new ArrayList<>();    // [schematic, dx, dz]
     final List<String> mobs, bosses;
@@ -30,22 +29,15 @@ final class Mine {
     UUID boss;
 
     Mine(String id, ConfigurationSection s) {
-        this.id = id;
-        name = s.getString("name", id);
+        super(id, s, id + ".spawn");
         symbol = s.getString("symbol", id);
         theme = s.getString("theme", "overworld");
         index = s.getInt("index");
-        schematic = s.getString("schematic");
         newMaterial = s.getString("new-material", "STONE");
         elite = s.getString("elite", "");
-        paste = ints(s.getIntegerList("paste"));
         String ac = s.contains("auto-cube") ? "auto-cube" : s.contains("cube") ? "cube" : null;
         autoMin = ac == null ? null : ints(s.getIntegerList(ac + ".min"));
         autoMax = ac == null ? null : ints(s.getIntegerList(ac + ".max"));
-        boxMin = ints(s.getIntegerList("box.min"));
-        boxMax = ints(s.getIntegerList("box.max"));
-        List<Double> sp = s.getDoubleList("spawn");
-        spawn = new double[]{sp.get(0), sp.get(1), sp.get(2), sp.size() > 3 ? sp.get(3) : 0};
         for (Object o : s.getList("mix", List.of())) {
             if (o instanceof List<?> l && l.size() == 2) mix.add(new String[]{String.valueOf(l.get(0)), String.valueOf(l.get(1))});
         }
@@ -57,12 +49,7 @@ final class Mine {
         bosses = s.getStringList("bosses");
     }
 
-    static int[] ints(List<Integer> l) {
-        int[] a = new int[3];
-        for (int i = 0; i < 3 && i < l.size(); i++) a[i] = l.get(i);
-        return a;
-    }
-
+    @Override
     String title() {
         return symbol.equals(name) ? "Prison " + symbol : "Prison " + symbol + " " + name;
     }
@@ -89,8 +76,17 @@ final class Mine {
         return (long) (cubeMax[0] - cubeMin[0] + 1) * (cubeMax[1] - cubeMin[1] + 1) * (cubeMax[2] - cubeMin[2] + 1);
     }
 
-    Location spawnAt(World w) {
-        return new Location(w, spawn[0], spawn[1], spawn[2], (float) spawn[3], 0f);
+    // Include the floor. A miner could remove the block supporting the spawn.
+    static boolean touchesCube(Location at, int[] min, int[] max) {
+        BoundingBox cube = new BoundingBox(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+        return cube.overlaps(playerSpace(at).expandDirectional(0, -0.01, 0));
+    }
+
+    @Override
+    String spawnProblem(Location at) {
+        if (hasCube() && touchesCube(at, cubeMin, cubeMax))
+            return "The spawn must be outside the mining cube and off its surface.";
+        return super.spawnProblem(at);
     }
 
     List<Player> players(World w) {
