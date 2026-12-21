@@ -1,0 +1,170 @@
+package se.coldmc.prison;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/** Breaks share a single verification task per tick, including Nexo's custom break path. */
+final class Mining implements Listener {
+    private static final BlockFace[] SIDES = {BlockFace.DOWN, BlockFace.EAST, BlockFace.WEST,
+            BlockFace.NORTH, BlockFace.SOUTH, BlockFace.UP};
+    private final Gameplay game;
+    private final Prison plugin;
+    private final Map<Block, Broken> pending = new HashMap<>();
+    private final Map<Mine, Set<Pos>> veins = new HashMap<>();
+    private record Broken(Mine mine, Player player, String id, boolean custom) {}
+    private record Pos(int x, int y, int z) {
+        Pos(Block b) { this(b.getX(), b.getY(), b.getZ()); }
+    }
+
+    Mining(Gameplay game) { this.game = game; plugin = game.plugin; }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void place(BlockPlaceEvent e) {
+        Block b = e.getBlockPlaced();
+        if (game.at(b.getLocation()) instanceof Mine mine && mine.inCube(b.getLocation())) e.setCancelled(true);
+    }
+
+    private boolean locked(Block block, Player player) {
+        if (!block.getWorld().getName().equals(plugin.worldName) || !Progress.eligible(player)) return false;
+        Location l = block.getLocation();
+        if (!(game.at(l) instanceof Mine mine) || !mine.inCube(l)) return false;
+        if (mine.filling) return true;
+        return !game.unlocked(game.progress(player), mine) && !Prison.admin(player);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void authorize(BlockBreakEvent e) {
+        if (locked(e.getBlock(), e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void broken(BlockBreakEvent e) {
+        Block b = e.getBlock();
+        if (!b.getWorld().getName().equals(plugin.worldName)) return;
+        record(b, e.getPlayer(), Hooks.nexoId(b));
+    }
+
+    // Only registered if Nexo is installed. A cancelled vanilla event alone cannot award anything.
+    static final class NexoBreaks implements Listener {
+        private final Mining mining;
+        NexoBreaks(Mining mining) { this.mining = mining; }
+        @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+        public void authorize(com.nexomc.nexo.api.events.custom_block.NexoBlockBreakEvent e) {
+            if (mining.locked(e.getBlock(), e.getPlayer())) e.setCancelled(true);
+        }
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void broken(com.nexomc.nexo.api.events.custom_block.NexoBlockBreakEvent e) {
+            mining.record(e.getBlock(), e.getPlayer(), e.getMechanic().getItemID());
+        }
+    }
+
+    private void record(Block b, Player p, String custom) {
+        Location loc = b.getLocation();
+        if (!(game.at(loc) instanceof Mine m) || !m.inCube(loc) || m.filling || !Progress.eligible(p)) return;
+        String id = custom == null ? b.getType().name() : "nexo:" + custom;
+        if (!m.materials.contains(id)) return;
+        if (pending.isEmpty()) Bukkit.getScheduler().runTask(plugin, this::verify);
+        pending.putIfAbsent(b, new Broken(m, p, id, custom != null));
+    }
+
+    void reset(Mine mine) {
+        veins.remove(mine);
+        pending.values().removeIf(b -> b.mine == mine);
+    }
+
+    private void verify() {
+        if (plugin.game != game) return;
+        Map<Block, Broken> batch = new HashMap<>(pending);
+        pending.clear();
+        long now = System.currentTimeMillis();
+        for (var entry : batch.entrySet()) {
+            Block b = entry.getKey();
+            Broken hit = entry.getValue();
+            Mine mine = hit.mine;
+            Player p = hit.player;
+            if (!b.getWorld().isChunkLoaded(b.getX() >> 4, b.getZ() >> 4) || !b.getType().isAir()) continue;
+            mine.broken++;
+            Set<Pos> nodes = veins.get(mine);
+            boolean treasure = nodes != null && nodes.remove(new Pos(b));
+            if (!p.isOnline() || !Progress.eligible(p) || p.getWorld() != b.getWorld()) continue;
+            Progress state = new Progress(p, game.rules, now);
+            if (!game.unlocked(state, mine)) continue;
+            double xp = hit.custom ? plugin.nexoExp.getOrDefault(hit.id.substring(5), 0.0)
+                    : plugin.extraExp.getOrDefault(hit.id, 0.0);
+            Hooks.miningExp(p, xp, b.getLocation());
+            Rules.Modifier mod = Rules.modifier(mine, state.day);
+            boolean rush = game.rules.rush(now);
+            state.mined(mine, game.next(mine), mod, rush);
+            if (treasure) {
+                int amount = mod == Rules.Modifier.DEEP ? 2 : 1;
+                state.gold(amount);
+                p.sendMessage("§6Treasure vein! +" + amount + " gold §7(/prison collect)");
+                highlight(b);
+                for (BlockFace side : SIDES) {
+                    Pos pos = new Pos(b.getX() + side.getModX(), b.getY() + side.getModY(), b.getZ() + side.getModZ());
+                    if (nodes.contains(pos) && b.getWorld().isChunkLoaded(pos.x >> 4, pos.z >> 4)) {
+                        highlight(b.getRelative(side));
+                        p.sendMessage("§eFollow the vein to " + pos.x + ", " + pos.y + ", " + pos.z);
+                        break;
+                    }
+                }
+            } else {
+                double chance = game.rules.chance * (1 + game.rules.rank(state.blocks(mine)) * 0.25)
+                        * (rush ? 2 : 1) * (mod == Rules.Modifier.RICH ? 2 : 1);
+                if (plugin.rnd.nextDouble() < chance) reveal(p, mine, b);
+            }
+        }
+    }
+
+    private void highlight(Block b) {
+        b.getWorld().spawnParticle(Particle.WAX_ON, b.getLocation().add(.5, .5, .5), 12, .42, .42, .42, .02);
+    }
+
+    /** At most six neighbours per step, in already loaded chunks. No block or schematic is replaced. */
+    private void reveal(Player p, Mine mine, Block start) {
+        Set<Pos> nodes = veins.computeIfAbsent(mine, ignored -> new HashSet<>());
+        World world = start.getWorld();
+        Block from = start;
+        int found = 0;
+        Pos first = null;
+        while (found < game.rules.length && nodes.size() < game.rules.limit) {
+            int offset = plugin.rnd.nextInt(SIDES.length);
+            Block chosen = null;
+            for (int i = 0; i < SIDES.length; i++) {
+                BlockFace side = SIDES[(offset + i) % SIDES.length];
+                int x = from.getX() + side.getModX(), z = from.getZ() + side.getModZ();
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                Block b = from.getRelative(side);
+                if (!mine.inCube(b.getLocation()) || b.getType().isAir() || nodes.contains(new Pos(b))) continue;
+                String custom = Hooks.nexoId(b);
+                if (!mine.materials.contains(custom == null ? b.getType().name() : "nexo:" + custom)) continue;
+                chosen = b;
+                break;
+            }
+            if (chosen == null) break;
+            from = chosen;
+            Pos pos = new Pos(chosen);
+            if (first == null) first = pos;
+            nodes.add(pos);
+            highlight(chosen);
+            found++;
+        }
+        if (first != null) p.sendMessage("§6Treasure vein • " + found + " blocks! §fStart at "
+                + first.x + ", " + first.y + ", " + first.z + " before the refill.");
+    }
+}

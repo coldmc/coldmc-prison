@@ -67,6 +67,20 @@ abstract class Dungeon {
         return at;
     }
 
+    boolean inside(int[] pos) {
+        for (int i = 0; i < 3; i++) if (pos[i] <= boxMin[i] || pos[i] >= boxMax[i]) return false;
+        return true;
+    }
+
+    boolean inBox(Location l) {
+        return in(l, boxMin, boxMax);
+    }
+
+    static boolean in(Location l, int[] a, int[] b) {
+        int x = l.getBlockX(), y = l.getBlockY(), z = l.getBlockZ();
+        return x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2];
+    }
+
     static BoundingBox playerSpace(Location at) {
         double x = at.getX(), y = at.getY(), z = at.getZ();
         return new BoundingBox(x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3);

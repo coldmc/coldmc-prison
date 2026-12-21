@@ -25,6 +25,8 @@ final class Mine extends Dungeon {
     // runtime
     long lastReset, lastBoss, emptySince = -1;
     int broken, resets;
+    volatile boolean filling;
+    final Set<String> materials = new HashSet<>();
     final Set<UUID> alive = new HashSet<>();
     UUID boss;
 
@@ -45,6 +47,7 @@ final class Mine extends Dungeon {
             if (o instanceof List<?> l && l.size() == 3)
                 tiles.add(new String[]{String.valueOf(l.get(0)), String.valueOf(l.get(1)), String.valueOf(l.get(2))});
         }
+        for (String[] row : mix) materials.add(row[0]);
         mobs = s.getStringList("mobs");
         bosses = s.getStringList("bosses");
     }
@@ -60,15 +63,6 @@ final class Mine extends Dungeon {
 
     boolean inCube(Location l) {
         return hasCube() && in(l, cubeMin, cubeMax);
-    }
-
-    boolean inBox(Location l) {
-        return in(l, boxMin, boxMax);
-    }
-
-    private static boolean in(Location l, int[] a, int[] b) {
-        int x = l.getBlockX(), y = l.getBlockY(), z = l.getBlockZ();
-        return x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2];
     }
 
     long cubeVolume() {

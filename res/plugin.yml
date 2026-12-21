@@ -1,5 +1,5 @@
 name: Prison
-version: 1.1.0
+version: 1.2.0
 main: se.coldmc.prison.Prison
 api-version: '1.21'
 author: Flake
@@ -8,10 +8,9 @@ depend: [FastAsyncWorldEdit]
 softdepend: [WorldGuard, Nexo, MythicMobs, MMOCore, Worlds]
 commands:
   prison:
-    description: Manage prison mines, raid dungeons and their spawns.
+    description: Explore dungeons, check goals and collect personal loot.
     usage: /prison help
-    permission: prison.admin
 permissions:
   prison.admin:
-    description: Every /prison command.
+    description: Edit dungeons, manage bosses, build, and administer Prison.
     default: op

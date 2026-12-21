@@ -9,9 +9,64 @@ mobs, elites and rare bosses.
 Build with `./build.sh`. The plugin reads generated defaults from `plugins/Prison/mines.yml` and
 `raids.yml`. In-game settings live in `overrides.yml` and survive regeneration and reloads.
 
+## Prison 1.2 gameplay
+
+Use `/prison edit [id]` with `prison.admin` for the paged editor. The three pages cover 92
+prisons and ten raids. Click a location to visit, set or restore its arrival point or awaken
+a boss. Mines also have controls to fill a WorldEdit selection, refill or remove a mining
+area and change guardians. Changes require a confirmation click. Mark the mining areas
+manually. Nothing activates historical automatic cubes.
+
+| Player command | What it does |
+| --- | --- |
+| `/prison mines` | Browse mining areas, today's effects and personal ranks. Click an unlocked mine to travel. |
+| `/prison progress [id]` or `mastery [id]` | Check blocks mined, open areas and mastery. |
+| `/prison raids` | Visit any shared Raid Dungeon at any time. See its boss, cache and modifier. |
+| `/prison chest` | Open the same personal cache as a chest or barrel in the current raid. |
+| `/prison contracts` and `/prison weekly` | Track automatic mining, looting and boss goals. |
+| `/prison collect` | Withdraw up to a stack of banked gold in survival or adventure mode inside a dungeon. |
+| `/prison rush` and `/prison modifiers` | Check Golden Rush timing and the local daily effect. |
+
+By default 128 verified breaks unlock the next marked mine. Expert requires 512 and
+Master 2,048 in the same mine. Every rank improves the chance of uncovering a short
+vein of bonus gold in adjacent blocks. Follow the sparks and coordinates before refill.
+Golden Rush lasts ten minutes every two hours from midnight UTC. It doubles vein odds
+and banks one extra ingot every 32 eligible breaks. Check `gameplay.yml` to tune these
+values. Modifiers rotate among three effects for mines and three for raids each UTC day.
+
+Every raid has one personal cache per account per UTC day. Claiming requires an empty
+slot. Caches never store loot in world containers. Progress, claims and banked gold use
+the player's persistent data. Daily contracts reset at midnight UTC and weeklies each
+Monday. Switching character profiles on the same account does not refresh rewards.
+
+## Installing the raid encounters
+
+Install `mythic/coldmc_prison_raids.yml` into `plugins/MythicMobs/Mobs/` alongside
+the jar update. The file contains ten lightweight variants of existing melee templates.
+Run `/usr/bin/python3 tools/raid_templates.py [server-directory]` with PyYAML to regenerate
+them after a base rebalance. Each uses base stats without story tags, skill timers or
+summons. For each base ID the generator also creates an ID ending in `Raid` with 10× the base
+health. MythicMobs owns that health from spawn onwards. Prison doubles attributed
+damage only for the active raid encounter.
+Regular prison guardians keep base stats. A missing template leaves the raid accessible.
+Use `/prison raid status [id]` to check availability and `/prison raid boss <id>` to
+attempt an immediate spawn using the same safety checks, limits and cooldowns.
+
+A shared boss may awaken on nearby loaded ground while a survival or adventure player
+is present. At most one per raid and three total can be active by default. Bosses warn
+twice before a slowing pulse. Hit the boss and stay alive within 64 blocks inside its
+raid for credit. The world saves a 45-minute cooldown on defeat. After 60 seconds
+empty the encounter is removed without a defeat reward. Entry never depends on a
+boss, rank, time or party. The plugin adds no HUD, repeating placeholder or chunk ticket.
+
+`/prison reload` validates the gameplay settings before replacing them. It clears live
+encounters and temporary vein markings. A jar change needs a full server restart.
+Run `./build.sh && ./tests/run.sh` for the offline suite with the generated data,
+Java 21 and the server's test libraries. Tests write only to the ignored build directory.
+
 ## Setting a dungeon spawn
 
-All commands require `prison.admin` (operators by default). Use `/prison list` or
+Spawn and administration commands require `prison.admin` (operators by default). Use `/prison list` or
 `/prison raid list` to find an ID. Stand on dry ground inside that dungeon, outside
 the mining cube and off its surface, then face the way players should arrive.
 

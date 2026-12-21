@@ -15,10 +15,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.BoundingBox;
 
@@ -52,12 +49,61 @@ public final class Prison extends JavaPlugin implements Listener {
     final AtomicBoolean busy = new AtomicBoolean();
     final AtomicBoolean cancel = new AtomicBoolean();
     long tick;
+    Gameplay game;
+    Mining.NexoBreaks nexoBreaks;
+
+    static boolean admin(CommandSender sender) {
+        return sender instanceof ConsoleCommandSender || sender.hasPermission("prison.admin");
+    }
+
+    private Rules readRules() throws Exception {
+        File file = new File(getDataFolder(), "gameplay.yml");
+        if (!file.exists()) saveResource("gameplay.yml", false);
+        YamlConfiguration y = new YamlConfiguration();
+        y.load(file);
+        Rules rules = new Rules(y);
+        for (Rules.Loot item : rules.loot) {
+            if (!item.type().isItem() || item.type().isAir() || item.amount() + 1 > item.type().getMaxStackSize())
+                throw new IllegalArgumentException("Invalid cache reward or bonus amount: " + item);
+        }
+        return rules;
+    }
+
+    private void startGame(Rules rules) {
+        game = new Gameplay(this, rules);
+        var manager = getServer().getPluginManager();
+        manager.registerEvents(game.mining, this);
+        manager.registerEvents(game.menus, this);
+        manager.registerEvents(game.encounters, this);
+        if (Hooks.on("Nexo")) {
+            nexoBreaks = new Mining.NexoBreaks(game.mining);
+            manager.registerEvents(nexoBreaks, this);
+        }
+    }
+
+    private void stopGame() {
+        if (game == null) return;
+        for (Player p : Bukkit.getOnlinePlayers()) game.menus.close(p);
+        game.encounters.close();
+        org.bukkit.event.HandlerList.unregisterAll(game.mining);
+        org.bukkit.event.HandlerList.unregisterAll(game.menus);
+        org.bukkit.event.HandlerList.unregisterAll(game.encounters);
+        if (nexoBreaks != null) org.bukkit.event.HandlerList.unregisterAll(nexoBreaks);
+        nexoBreaks = null;
+        game = null;
+        for (Mine m : mines.values()) despawn(m);
+    }
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
         builder = new Builder(this);
         load();
+        try {
+            startGame(readRules());
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot initialize Prison gameplay", e);
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(new KeepPlants(this), this);   // schematic flowers stay where they were built
         // one heartbeat per second: resets, mob waves, boss checks
@@ -66,7 +112,7 @@ public final class Prison extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
-        for (Mine m : mines.values()) despawn(m);
+        stopGame();
     }
 
     void load() {
@@ -173,7 +219,9 @@ public final class Prison extends JavaPlugin implements Listener {
     /** Refill one cube: lift anyone standing in it first (main thread), then the fill (async). */
     void reset(Mine m, boolean announce) {
         World w = world();
-        if (w == null || busy.get() || !m.hasCube()) return;
+        if (w == null || busy.get() || !m.hasCube() || m.filling) return;
+        m.filling = true;
+        if (game != null) game.mining.reset(m);
         for (Player p : w.getPlayers()) {
             Location l = p.getLocation();
             if (m.inCube(l) || m.inCube(l.clone().add(0, 1, 0))) {
@@ -184,15 +232,18 @@ public final class Prison extends JavaPlugin implements Listener {
         m.broken = 0;
         m.lastReset = System.currentTimeMillis();
         m.resets++;
-        boolean occupied = !m.players(w).isEmpty();
+        List<Player> present = m.players(w);
+        boolean occupied = !present.isEmpty();
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             try {
                 builder.fill(w, m);
             } catch (Exception e) {
                 getLogger().warning("reset " + m.id + " failed: " + e);
+            } finally {
+                m.filling = false;
             }
         });
-        if (announce) for (Player p : m.players(w)) p.sendMessage(msg("reset", "%mine%", m.title()));
+        if (announce) for (Player p : present) p.sendMessage(msg("reset", "%mine%", m.title()));
         int every = getConfig().getInt("boss-every-resets", 12);
         if (occupied && every > 0 && m.resets % every == 0 && !bossAlive(m)) spawnBoss(m);
     }
@@ -200,22 +251,28 @@ public final class Prison extends JavaPlugin implements Listener {
     // ------------------------------------------------------------------ heartbeat
     void heartbeat() {
         World w = world();
-        if (w == null || mines.isEmpty()) return;
+        if (w == null || game == null) return;
         tick++;
         long now = System.currentTimeMillis();
+        Map<Dungeon, List<Player>> occupied = game.occupied(w, now);
+        game.encounters.heartbeat(w, occupied, now);
         long resetMs = getConfig().getLong("reset-minutes", 10) * 60000L;
         double pct = getConfig().getDouble("reset-percent", 70) / 100.0;
         int spawnEvery = Math.max(5, getConfig().getInt("spawn-seconds", 30));
         int bossEvery = Math.max(1, getConfig().getInt("boss-check-minutes", 5)) * 60;
         for (Mine m : mines.values()) {
-            List<Player> here = m.players(w);
-            if (!m.hasCube()) {
+            List<Player> here = occupied.getOrDefault(m, List.of());
+            if (here.isEmpty() && m.alive.isEmpty() && m.boss == null && m.broken == 0) {
+                if (now - m.lastReset >= resetMs) m.lastReset = now;
+                continue;
+            }
+            if (!m.hasCube() || m.filling) {
                 // no cube marked yet: nothing to refill
             } else if (m.broken >= pct * m.cubeVolume() || (now - m.lastReset >= resetMs && !here.isEmpty())) {
                 reset(m, true);
             } else if (now - m.lastReset >= resetMs) {
-                m.lastReset = now;          // nobody there: no need to refill an untouched cube
                 if (m.broken > 0) reset(m, false);
+                else m.lastReset = now;
             }
             if (here.isEmpty()) {
                 if (m.emptySince < 0) m.emptySince = now;
@@ -249,7 +306,7 @@ public final class Prison extends JavaPlugin implements Listener {
         int cap = getConfig().getInt("max-mobs", 4) + getConfig().getInt("mobs-per-player", 2) * here.size();
         int n = Math.min(getConfig().getInt("mobs-per-wave", 2), cap - m.alive.size());
         boolean elite = !m.elite.isEmpty() && rnd.nextDouble() < getConfig().getDouble("elite-chance", 0.04);
-        if (elite) n = 1;
+        if (elite && n > 0) n = 1;
         for (int i = 0; i < n; i++) {
             Location at = spot(w, m, here.get(rnd.nextInt(here.size())).getLocation());
             if (at == null) continue;
@@ -277,17 +334,29 @@ public final class Prison extends JavaPlugin implements Listener {
     }
 
     /** A free spot 6-14 blocks from the player, inside the box, outside the cube, on solid ground. */
-    Location spot(World w, Mine m, Location near) {
+    Location spot(World w, Dungeon m, Location near) {
         for (int t = 0; t < 12; t++) {
             double a = rnd.nextDouble() * Math.PI * 2, d = 6 + rnd.nextDouble() * 8;
             int x = near.getBlockX() + (int) Math.round(Math.cos(a) * d), z = near.getBlockZ() + (int) Math.round(Math.sin(a) * d);
-            for (int y = near.getBlockY() + 4; y >= near.getBlockY() - 6; y--) {
+            if (x <= m.boxMin[0] + 1 || x >= m.boxMax[0] - 1 || z <= m.boxMin[2] + 1 || z >= m.boxMax[2] - 1
+                    || !w.isChunkLoaded(x >> 4, z >> 4)) continue;
+            if (m instanceof Raid && (!w.isChunkLoaded((x - 1) >> 4, (z - 1) >> 4)
+                    || !w.isChunkLoaded((x + 1) >> 4, (z + 1) >> 4)
+                    || !w.isChunkLoaded((x + 1) >> 4, (z - 1) >> 4)
+                    || !w.isChunkLoaded((x - 1) >> 4, (z + 1) >> 4))) continue;
+            for (int y = Math.min(near.getBlockY() + 4, m.boxMax[1] - 3);
+                 y >= Math.max(near.getBlockY() - 6, m.boxMin[1] + 2); y--) {
                 Block feet = w.getBlockAt(x, y, z);
                 Block below = feet.getRelative(0, -1, 0);
                 if (feet.isPassable() && feet.getRelative(0, 1, 0).isPassable() && !feet.isLiquid()
                         && below.getType().isSolid() && below.getType() != Material.BARRIER) {
                     Location l = feet.getLocation().add(0.5, 0, 0.5);
-                    if (m.inBox(l) && !m.inCube(l)) return l;
+                    if (m instanceof Mine mine) {
+                        if (!mine.inCube(l)) return l;
+                    } else if (l.distanceSquared(m.spawnAt(w)) >= 36
+                            && !feet.getRelative(0, 1, 0).isLiquid()
+                            && !w.hasCollisionsIn(new BoundingBox(x - .3, y, z - .3, x + 1.3, y + 2.45, z + 1.3))
+                            && w.hasCollisionsIn(Dungeon.playerSpace(l).shift(0, -.01, 0))) return l;
                     break;
                 }
             }
@@ -313,16 +382,18 @@ public final class Prison extends JavaPlugin implements Listener {
 
     boolean spawnBoss(Mine m) {
         World w = world();
-        if (w == null || m.bosses.isEmpty()) return false;
+        if (w == null || m.bosses.isEmpty() || bossAlive(m)) return false;
         String kind = m.bosses.get(rnd.nextInt(m.bosses.size()));
         Location at = !m.hasCube() ? m.spawnAt(w) : new Location(w, (m.cubeMin[0] + m.cubeMax[0]) / 2.0 + 0.5,
                 m.cubeMax[1] + 1, (m.cubeMin[2] + m.cubeMax[2]) / 2.0 + 0.5);
+        if (!at.isChunkLoaded()) return false;
         Entity e = spawn(kind, at);
         if (e == null) {
             getLogger().warning(m.id + ": boss " + kind + " did not spawn");
             return false;
         }
         m.boss = e.getUniqueId();
+        if (e instanceof LivingEntity living) game.encounters.guardian(m, living);
         m.lastBoss = System.currentTimeMillis();
         String bossName = e.getCustomName() != null ? e.getCustomName() : kind.replaceAll("^[a-z]+:", "");
         for (Player p : m.players(w)) {
@@ -333,35 +404,31 @@ public final class Prison extends JavaPlugin implements Listener {
         return true;
     }
 
-    // ------------------------------------------------------------------ mining
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onBreak(BlockBreakEvent ev) {
-        Block b = ev.getBlock();
-        if (!b.getWorld().getName().equals(worldName)) return;
-        Mine m = null;
-        for (Mine x : mines.values()) if (x.inCube(b.getLocation())) {
-            m = x;
-            break;
-        }
-        if (m == null) return;
-        Mine mine = m;
-        String nexo = Hooks.nexoId(b);
-        String type = b.getType().name();
-        Player p = ev.getPlayer();
-        // Nexo cancels and handles its own blocks, so read the result a tick later
-        Bukkit.getScheduler().runTask(this, () -> {
-            if (!b.getType().isAir()) return;
-            mine.broken++;
-            if (nexo != null) Hooks.miningExp(p, nexoExp.getOrDefault(nexo, 0.0), b.getLocation());
-            else Hooks.miningExp(p, extraExp.getOrDefault(type, 0.0), b.getLocation());
-        });
-    }
-
     // ------------------------------------------------------------------ commands
     @Override
     public boolean onCommand(CommandSender s, Command c, String label, String[] a) {
         String sub = a.length > 0 ? a[0].toLowerCase(Locale.ROOT) : "help";
+        if (game != null && game.command(s, sub, a)) return true;
+        if (!admin(s)) {
+            s.sendMessage("§cThat command requires prison.admin. §7/prison help");
+            return true;
+        }
+        if (List.of("setcube", "unsetcube", "reload", "build", "clearcubes", "floors").contains(sub)
+                && (busy.get() || mines.values().stream().anyMatch(m -> m.filling))) {
+            s.sendMessage("§eWait for the current prison work to finish.");
+            return true;
+        }
         switch (sub) {
+            case "edit" -> {
+                if (!(s instanceof Player p)) { s.sendMessage("§7Open the dungeon editor in game."); return true; }
+                if (a.length == 1) game.menus.list(p, true, 0);
+                else {
+                    String id = a[1].toLowerCase(Locale.ROOT);
+                    Dungeon d = mines.containsKey(id) ? mines.get(id) : raids.get(id);
+                    if (d == null) s.sendMessage("§cUnknown dungeon.");
+                    else game.menus.detail(p, d, game.destinations.indexOf(d) / 45);
+                }
+            }
             case "tp", "setspawn", "unsetspawn" -> spawnCommand(s, a, false);
             case "floors" -> {
                 List<Mine> list = pick(s, a);
@@ -372,8 +439,10 @@ public final class Prison extends JavaPlugin implements Listener {
             case "unsetcube" -> {
                 Mine m = mine(s, a);
                 if (m == null || !saveOverride(s, m.id + ".cube", null)) return true;
+                if (game != null) game.mining.reset(m);
                 m.cubeMin = null;
                 m.cubeMax = null;
+                if (game != null) game.refresh();
                 Hooks.cubeRegion(world(), m);
                 s.sendMessage("§a" + m.title() + " has no cube now (its blocks are left as they are).");
             }
@@ -388,8 +457,13 @@ public final class Prison extends JavaPlugin implements Listener {
                 s.sendMessage(busy.get() ? "§eThe running job stops after the prison it is on." : "§7No job is running.");
             }
             case "reload" -> {
+                Rules rules;
+                try { rules = readRules(); }
+                catch (Exception ex) { s.sendMessage("§cInvalid gameplay.yml. Keeping current settings. " + ex.getMessage()); return true; }
+                stopGame();
                 load();
-                s.sendMessage("§aPrison reloaded: " + mines.size() + " mines.");
+                startGame(rules);
+                s.sendMessage("§aPrison reloaded: " + mines.size() + " mines, " + raids.size() + " raids.");
             }
             case "list" -> {
                 StringBuilder sb = new StringBuilder("§7");
@@ -427,6 +501,25 @@ public final class Prison extends JavaPlugin implements Listener {
                     return true;
                 }
                 String id = a.length > 2 ? a[2].toLowerCase(Locale.ROOT) : "";
+                if (rsub.equals("status")) {
+                    for (Raid raid : raids.values()) {
+                        if (!id.isEmpty() && !raid.id.equals(id)) continue;
+                        String template = game.rules.raidTemplate(raid);
+                        String info = template != null && Hooks.mythicExists(template)
+                                ? template + " • " + game.encounters.status(raid) : "§cMissing template " + template;
+                        s.sendMessage("§6" + raid.name + " §7• " + info);
+                    }
+                    return true;
+                }
+                if (rsub.equals("boss") && raids.containsKey(id)) {
+                    Raid raid = raids.get(id);
+                    World w = world();
+                    if (w == null) { s.sendMessage("§cDungeon world unavailable."); return true; }
+                    List<Player> here = w.getPlayers().stream().filter(p -> Progress.eligible(p) && !p.isDead()
+                            && game.at(p.getLocation()) == raid).toList();
+                    s.sendMessage(game.encounters.awaken(raid, here));
+                    return true;
+                }
                 if (!rsub.equals("build") || (!id.equals("all") && !raids.containsKey(id))) {
                     s.sendMessage("§c/prison raid list | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all>");
                     return true;
@@ -501,6 +594,10 @@ public final class Prison extends JavaPlugin implements Listener {
                     s.sendMessage("§cMake a WorldEdit selection of the cube first (//wand).");
                     return true;
                 }
+                if (p.getWorld() != world() || !m.inside(sel[0]) || !m.inside(sel[1])) {
+                    s.sendMessage("§cSelect a cube inside " + m.title() + ", clear of the barriers.");
+                    return true;
+                }
                 int[][] raw = sel;
                 sel = Builder.trimBedrock(p.getWorld(), sel[0], sel[1]);
                 if (sel == null) {
@@ -516,8 +613,12 @@ public final class Prison extends JavaPlugin implements Listener {
                 if (!saveOverride(s, m.id + ".cube", Map.of(
                         "min", List.of(sel[0][0], sel[0][1], sel[0][2]),
                         "max", List.of(sel[1][0], sel[1][1], sel[1][2])))) return true;
+                game.mining.reset(m);
                 m.cubeMin = sel[0];
                 m.cubeMax = sel[1];
+                m.broken = 0;
+                m.lastReset = System.currentTimeMillis();
+                game.refresh();
                 boolean wg = Hooks.cubeRegion(world(), m);
                 s.sendMessage("§aCube of " + m.title() + " set to " + str(sel[0]) + " -> " + str(sel[1])
                         + (wg ? "" : " §c(WorldGuard region NOT saved - check /rg info -w " + worldName + " prison_" + m.id + ")")
@@ -525,8 +626,8 @@ public final class Prison extends JavaPlugin implements Listener {
                 async(s, "fill", List.of(m), builder::fill);
             }
             default -> {
-                s.sendMessage("§e/prison list | info <id> | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all|from <id>> [nopaste] | reset <id|all> | boss <id> | setboss <id> <mob..> | clearboss <id> | floors <id|all|from <id>> | setcube <id> | unsetcube <id> | clearcubes [id|all] | cancel | reload");
-                s.sendMessage("§e/prison raid list | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all>");
+                s.sendMessage("§e/prison edit [id] | list | info <id> | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all|from <id>> [nopaste] | reset <id|all> | boss <id> | setboss <id> <mob..> | clearboss <id> | floors <id|all|from <id>> | setcube <id> | unsetcube <id> | clearcubes [id|all] | cancel | reload");
+                s.sendMessage("§e/prison raid list | status [id] | boss <id> | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all>");
             }
         }
         return true;
@@ -665,10 +766,17 @@ public final class Prison extends JavaPlugin implements Listener {
     @Override
     public List<String> onTabComplete(CommandSender s, Command c, String label, String[] a) {
         if (a.length == 0) return List.of();
-        if (a.length == 1) return List.of("list", "info", "tp", "setspawn", "unsetspawn", "build", "reset", "boss", "setboss", "clearboss", "floors", "raid", "setcube", "unsetcube", "clearcubes", "cancel", "reload")
-                .stream().filter(n -> n.startsWith(a[0].toLowerCase(Locale.ROOT))).toList();
+        boolean privileged = admin(s);
+        if (a.length == 1) {
+            List<String> root = new ArrayList<>(Gameplay.PUBLIC);
+            if (privileged) root.addAll(List.of("edit", "list", "info", "tp", "setspawn", "unsetspawn", "build", "reset", "boss", "setboss", "clearboss", "floors", "raid", "setcube", "unsetcube", "clearcubes", "cancel", "reload"));
+            return root.stream().filter(n -> n.startsWith(a[0].toLowerCase(Locale.ROOT))).toList();
+        }
+        if (a.length == 2 && (a[0].equalsIgnoreCase("progress") || a[0].equalsIgnoreCase("mastery")))
+            return mines.keySet().stream().filter(id -> id.startsWith(a[1].toLowerCase(Locale.ROOT))).toList();
+        if (!privileged || Gameplay.PUBLIC.contains(a[0].toLowerCase(Locale.ROOT))) return List.of();
         if (a[0].equalsIgnoreCase("raid")) {
-            if (a.length == 2) return List.of("list", "tp", "setspawn", "unsetspawn", "build").stream()
+            if (a.length == 2) return List.of("list", "tp", "boss", "status", "setspawn", "unsetspawn", "build").stream()
                     .filter(n -> n.startsWith(a[1].toLowerCase(Locale.ROOT))).toList();
             if (a.length != 3 || a[1].equalsIgnoreCase("list")) return List.of();
             List<String> ids = new ArrayList<>(raids.keySet());
@@ -678,6 +786,7 @@ public final class Prison extends JavaPlugin implements Listener {
         if (a.length == 2) {
             List<String> l = new ArrayList<>();
             if (a[0].equalsIgnoreCase("build") || a[0].equalsIgnoreCase("reset") || a[0].equalsIgnoreCase("clearcubes") || a[0].equalsIgnoreCase("floors")) l.add("all");
+            if (a[0].equalsIgnoreCase("edit")) for (String id : raids.keySet()) if (id.startsWith(a[1].toLowerCase(Locale.ROOT))) l.add(id);
             for (String id : mines.keySet()) if (id.startsWith(a[1].toLowerCase(Locale.ROOT))) l.add(id);
             return l;
         }
