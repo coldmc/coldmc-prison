@@ -1,0 +1,28 @@
+# MythicMobs floor anchor. Preserve staff moves when updating.
+prison_haunted_keep_boss:
+  SpawnerGroup: prison_haunted_keep
+  MobName: worldvariant_PrisonHollowKnight
+  World: world_prison
+  X: 855
+  Y: 148
+  Z: 4032
+  Yaw: 0.0
+  Pitch: 0.0
+  Radius: 0
+  RadiusY: 0
+  UseTimer: false
+  MaxMobs: '1'
+  MobLevel: '1'
+  MobsPerSpawn: 1
+  Cooldown: 8
+  Warmup: 0
+  CheckForPlayers: true
+  ActivationRange: 56
+  ScalingRange: 0
+  LeashRange: 0
+  HealOnLeash: false
+  ResetThreatOnLeash: false
+  Breakable: false
+  ShowFlames: false
+  Conditions: []
+  SpawnConditions: []

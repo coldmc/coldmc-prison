@@ -75,6 +75,10 @@ public final class Prison extends JavaPlugin implements Listener {
         manager.registerEvents(game.mining, this);
         manager.registerEvents(game.menus, this);
         manager.registerEvents(game.encounters, this);
+        if (Hooks.on("MythicMobs")) {
+            game.spawners = new RaidSpawners(game);
+            manager.registerEvents(game.spawners, this);
+        }
         if (Hooks.on("Nexo")) {
             nexoBreaks = new Mining.NexoBreaks(game.mining);
             manager.registerEvents(nexoBreaks, this);
@@ -84,7 +88,9 @@ public final class Prison extends JavaPlugin implements Listener {
     private void stopGame() {
         if (game == null) return;
         for (Player p : Bukkit.getOnlinePlayers()) game.menus.close(p);
+        game.mining.close();
         game.encounters.close();
+        if (game.spawners != null) org.bukkit.event.HandlerList.unregisterAll(game.spawners);
         org.bukkit.event.HandlerList.unregisterAll(game.mining);
         org.bukkit.event.HandlerList.unregisterAll(game.menus);
         org.bukkit.event.HandlerList.unregisterAll(game.encounters);
@@ -255,6 +261,7 @@ public final class Prison extends JavaPlugin implements Listener {
         tick++;
         long now = System.currentTimeMillis();
         Map<Dungeon, List<Player>> occupied = game.occupied(w, now);
+        game.mining.flush();
         game.encounters.heartbeat(w, occupied, now);
         long resetMs = getConfig().getLong("reset-minutes", 10) * 60000L;
         double pct = getConfig().getDouble("reset-percent", 70) / 100.0;
@@ -308,7 +315,7 @@ public final class Prison extends JavaPlugin implements Listener {
         boolean elite = !m.elite.isEmpty() && rnd.nextDouble() < getConfig().getDouble("elite-chance", 0.04);
         if (elite && n > 0) n = 1;
         for (int i = 0; i < n; i++) {
-            Location at = spot(w, m, here.get(rnd.nextInt(here.size())).getLocation(), null);
+            Location at = spot(w, m, here.get(rnd.nextInt(here.size())).getLocation());
             if (at == null) continue;
             String kind = elite ? m.elite : m.mobs.isEmpty() ? null : m.mobs.get(rnd.nextInt(m.mobs.size()));
             Entity e = spawn(kind, at);
@@ -334,13 +341,12 @@ public final class Prison extends JavaPlugin implements Listener {
     }
 
     /** A free spot 6-14 blocks from the player, inside the box, outside the cube, on solid ground. */
-    Location spot(World w, Dungeon m, Location near, Raid.Space space) {
+    Location spot(World w, Mine m, Location near) {
         for (int t = 0; t < 12; t++) {
             double a = rnd.nextDouble() * Math.PI * 2, d = 6 + rnd.nextDouble() * 8;
             int x = near.getBlockX() + (int) Math.round(Math.cos(a) * d), z = near.getBlockZ() + (int) Math.round(Math.sin(a) * d);
             if (x <= m.boxMin[0] + 1 || x >= m.boxMax[0] - 1 || z <= m.boxMin[2] + 1 || z >= m.boxMax[2] - 1
                     || !w.isChunkLoaded(x >> 4, z >> 4)) continue;
-            if (space != null && !space.loaded(w, x, z)) continue;
             for (int y = Math.min(near.getBlockY() + 4, m.boxMax[1] - 3);
                  y >= Math.max(near.getBlockY() - 6, m.boxMin[1] + 2); y--) {
                 Block feet = w.getBlockAt(x, y, z);
@@ -348,10 +354,7 @@ public final class Prison extends JavaPlugin implements Listener {
                 if (feet.isPassable() && feet.getRelative(0, 1, 0).isPassable() && !feet.isLiquid()
                         && below.getType().isSolid() && below.getType() != Material.BARRIER) {
                     Location l = feet.getLocation().add(0.5, 0, 0.5);
-                    if (m instanceof Mine mine) {
-                        if (!mine.inCube(l)) return l;
-                    } else if (m instanceof Raid raid && space != null
-                            && !feet.getRelative(0, 1, 0).isLiquid() && raid.clear(l, space)) return l;
+                    if (!m.inCube(l)) return l;
                     break;
                 }
             }
@@ -496,6 +499,16 @@ public final class Prison extends JavaPlugin implements Listener {
                     return true;
                 }
                 String id = a.length > 2 ? a[2].toLowerCase(Locale.ROOT) : "";
+                if (rsub.equals("spawners") || rsub.equals("movespawner")) {
+                    Raid raid = raids.get(id);
+                    if (game.spawners == null) s.sendMessage("§cMythicMobs unavailable.");
+                    else if (raid == null) s.sendMessage("§cChoose an ID from /prison raid list.");
+                    else if (rsub.equals("spawners")) game.spawners.list(s, raid);
+                    else if (s instanceof Player p && a.length == 4 && RaidSpawners.ROLES.contains(a[3].toLowerCase(Locale.ROOT)))
+                        game.spawners.move(p, raid, a[3].toLowerCase(Locale.ROOT));
+                    else s.sendMessage("§cIn game: /prison raid movespawner <id> <boss|guard1|guard2|guard3>");
+                    return true;
+                }
                 if (rsub.equals("status")) {
                     for (Raid raid : raids.values()) {
                         if (!id.isEmpty() && !raid.id.equals(id)) continue;
@@ -622,7 +635,7 @@ public final class Prison extends JavaPlugin implements Listener {
             }
             default -> {
                 s.sendMessage("§e/prison edit [id] | list | info <id> | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all|from <id>> [nopaste] | reset <id|all> | boss <id> | setboss <id> <mob..> | clearboss <id> | floors <id|all|from <id>> | setcube <id> | unsetcube <id> | clearcubes [id|all] | cancel | reload");
-                s.sendMessage("§e/prison raid list | status [id] | boss <id> | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all>");
+                s.sendMessage("§e/prison raid list | status [id] | spawners <id> | movespawner <id> <role> | boss <id> | tp <id> | setspawn <id> | unsetspawn <id> | build <id|all>");
             }
         }
         return true;
@@ -771,8 +784,10 @@ public final class Prison extends JavaPlugin implements Listener {
             return mines.keySet().stream().filter(id -> id.startsWith(a[1].toLowerCase(Locale.ROOT))).toList();
         if (!privileged || Gameplay.PUBLIC.contains(a[0].toLowerCase(Locale.ROOT))) return List.of();
         if (a[0].equalsIgnoreCase("raid")) {
-            if (a.length == 2) return List.of("list", "tp", "boss", "status", "setspawn", "unsetspawn", "build").stream()
+            if (a.length == 2) return List.of("list", "tp", "boss", "status", "spawners", "movespawner", "setspawn", "unsetspawn", "build").stream()
                     .filter(n -> n.startsWith(a[1].toLowerCase(Locale.ROOT))).toList();
+            if (a.length == 4 && a[1].equalsIgnoreCase("movespawner"))
+                return RaidSpawners.ROLES.stream().filter(n -> n.startsWith(a[3].toLowerCase(Locale.ROOT))).toList();
             if (a.length != 3 || a[1].equalsIgnoreCase("list")) return List.of();
             List<String> ids = new ArrayList<>(raids.keySet());
             if (a[1].equalsIgnoreCase("build")) ids.add("all");

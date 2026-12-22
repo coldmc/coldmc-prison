@@ -38,6 +38,33 @@ final class Progress {
     int get(String name) { return data.getOrDefault(key(name), INTEGER, 0); }
     void set(String name, int n) { data.set(key(name), INTEGER, n); }
     int blocks(Mine mine) { return get("mined." + mine.id); }
+    int prestige() { return get("prestige"); }
+
+    boolean prestige(java.util.List<Mine> mines) {
+        if (mines.size() < 92 || prestige() >= rules.prestigeLimit
+                || mines.stream().anyMatch(m -> blocks(m) < rules.master)) return false;
+        for (Mine mine : mines) {
+            set("mined." + mine.id, 0);
+            set("unlocked." + mine.id, 0);
+        }
+        set("prestige", prestige() + 1);
+        return true;
+    }
+
+    private static final NamespacedKey COINS = key("coins.pending");
+    long pending() { return data.getOrDefault(COINS, org.bukkit.persistence.PersistentDataType.LONG, 0L); }
+    private void pending(long n) { data.set(COINS, org.bukkit.persistence.PersistentDataType.LONG, n); }
+    void credit(Mine mine) { pending(Math.addExact(pending(), rules.price(mine, prestige()))); }
+
+    // Only clear confirmed deposits. Unpaid amounts and fractions survive relogs and prestige.
+    long pay(java.util.function.DoublePredicate deposit) {
+        long due = pending() / 100 * 100;
+        if (due == 0) return 0;
+        if (!deposit.test(due / 10000.0)) return -1;
+        pending(pending() - due);
+        return due;
+    }
+
     int bank() { return get("gold"); }
     void gold(int n) { set("gold", (int) Math.min(Integer.MAX_VALUE, (long) bank() + n)); }
 

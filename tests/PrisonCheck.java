@@ -55,10 +55,10 @@ public final class PrisonCheck {
         return prison.onTabComplete(player,null,"prison",args);
     }
     static Player account() throws Exception {
-        Map<NamespacedKey,Integer> map=new HashMap<>();
+        Map<NamespacedKey,Object> map=new HashMap<>();
         var data=stub(org.bukkit.persistence.PersistentDataContainer.class,(o,m,a)->switch(m.getName()){
-            case "getOrDefault" -> map.getOrDefault((NamespacedKey)a[0],(Integer)a[2]);
-            case "set" -> {map.put((NamespacedKey)a[0],(Integer)a[2]);yield null;}
+            case "getOrDefault" -> map.getOrDefault((NamespacedKey)a[0],a[2]);
+            case "set" -> {map.put((NamespacedKey)a[0],a[2]);yield null;}
             default -> throw new AssertionError(m);
         },"set","getOrDefault");
         UUID uuid=UUID.randomUUID();
@@ -83,8 +83,28 @@ public final class PrisonCheck {
         var templates = YamlConfiguration.loadConfiguration(new File("mythic/coldmc_prison_raids.yml"));
         var pack = YamlConfiguration.loadConfiguration(new File("mythic/Packs/PrisonWorldVariants/Mobs/world_variants.yml"));
         assert pack.getKeys(false).size() == 10 && templates.getKeys(false).size() == 10;
+        assert RaidSpawners.fixed(0,0) && RaidSpawners.fixed(0,1);
+        assert !RaidSpawners.fixed(1,1) && !RaidSpawners.fixed(0,2);
+        File directory = new File("mythic/spawners");
+        assert directory.listFiles((dir, name) -> name.endsWith(".yml")).length == 40;
         for (Raid raid : prison.raids.values()) {
             String base = rules.templates.get(raid.id), boosted = rules.raidTemplate(raid);
+            List<Location> seen=new ArrayList<>();
+            for(String role:RaidSpawners.ROLES) {
+                String k=RaidSpawners.name(raid,role);
+                var points = YamlConfiguration.loadConfiguration(new File(directory, k + ".yml"));
+                assert points.getKeys(false).equals(Set.of(k));
+                var config=points.getConfigurationSection(k);
+                assert config!=null && config.getString("World").equals(prison.worldName);
+                assert config.getString("MobName").equals(role.equals("boss")?boosted:base);
+                assert !config.getBoolean("UseTimer",true) && config.getBoolean("CheckForPlayers");
+                assert config.getInt("MobsPerSpawn")==1 && config.getString("MaxMobs").equals("1");
+                assert config.getInt("Radius")==0 && config.getInt("RadiusY")==0;
+                Location spot=new Location(world,config.getInt("X")+.5,config.getInt("Y")+1,config.getInt("Z")+.5);
+                assert game.at(spot)==raid && spot.distanceSquared(raid.spawnAt(world))>=64;
+                assert seen.stream().noneMatch(pt->pt.distanceSquared(spot)<64);
+                seen.add(spot);
+            }
             assert boosted.equals("worldvariant_" + base) && !templates.contains(boosted);
             assert templates.getDouble(base + ".Health") > 0 && templates.getDouble(base + ".Damage") > 0;
             assert pack.getDouble(boosted + ".Health") == templates.getDouble(base + ".Health") * 10;
@@ -97,6 +117,7 @@ public final class PrisonCheck {
             assert space.height() >= (type.equals("SPIDER") ? 3.6 : type.equals("ZOGLIN") ? 5.6 : 7.8);
             assert space.radius() >= (type.equals("SPIDER") || type.equals("ZOGLIN") ? 2.8 : 1.2);
         }
+        System.out.println("PASS: 40 distinct native MythicMobs points, 3 guards and 1 boss per raid, inside bounds and separated.");
         Set<String> chunks = new HashSet<>();
         World sparse = stub(World.class,(obj,method,args) -> {
             String key = args[0] + "," + args[1];
@@ -145,6 +166,30 @@ public final class PrisonCheck {
         for(int i=rules.unlock;i<rules.master;i++) q.mined(a,b,Rules.Modifier.RICH,true);
         assert rules.rank(q.blocks(a))==3 && q.bank()==before+5+(rules.master-rules.unlock)/rules.goldEvery;
         assert new Progress(other,rules,sunday+1000).blocks(a)==rules.master;
+        assert !q.prestige(game.ordered) && q.prestige()==0;
+        assert rules.price(a,0)==2000 && rules.price(b,0)==2200 && rules.price(game.ordered.getLast(),0)==20200;
+        q.credit(a); q.credit(b);
+        assert q.pay(d->false)==-1 && q.pending()==4200;
+        assert new Progress(other,rules,sunday+1000).pending()==4200;
+        assert q.pay(d->d==.42)==4200 && q.pay(d->{throw new AssertionError();})==0;
+        assert p.pending()==0 && q.pending()==0;
+        for (Mine m:game.ordered) q.set("mined."+m.id,rules.master);
+        q.set("cache.mushroom_hollow",q.day);
+        q.credit(a);
+        int savedGold=q.bank(),savedDaily=q.get("daily.blocks");
+        assert q.prestige(game.ordered) && q.prestige()==1;
+        assert q.pending()==2000 && savedGold==q.bank() && savedDaily==q.get("daily.blocks");
+        assert !q.available(prison.raids.get("mushroom_hollow"));
+        assert game.unlocked(q,a) && !game.unlocked(q,b) && !q.prestige(game.ordered);
+        for (Mine m:game.ordered) assert q.blocks(m)==0 && q.get("unlocked."+m.id)==0;
+        q.credit(b);
+        assert q.pay(d->d==.43)==4300 && q.pending()==10;
+        for (int i=0;i<9;i++)q.credit(b);
+        assert q.pay(d->d==2.08)==20800 && q.pending()==0;
+        q.set("prestige",rules.prestigeLimit);
+        for (Mine m:game.ordered) q.set("mined."+m.id,rules.master);
+        assert !q.prestige(game.ordered) && q.blocks(b)==rules.master;
+        System.out.println("PASS: tiered coins, failed deposit recovery, exact fractions, prestige reset, retained rewards and cap.");
         a.cubeMin=null;
         game.refresh();
         assert !game.unlocked(p,a) && game.unlocked(p,b);
@@ -194,12 +239,15 @@ public final class PrisonCheck {
         assert prison.mines.size()==92 && prison.raids.size()==10;
         System.out.println("Loaded all 102 locations.");
         admin=false;
-        for(String line:List.of("tp a","raid tp cyan_vault","reload","edit","boss a","setspawn a","raid build all","build all","clearcubes","setcube a","raid boss cyan_vault"))
+        for(String line:List.of("tp a","raid tp cyan_vault","reload","edit","boss a","setspawn a","raid build all","build all","clearcubes","setcube a","raid boss cyan_vault","raid movespawner cyan_vault boss","raid spawners cyan_vault"))
             expect(player,line,"requires prison.admin");
         assert !complete("").contains("edit") && complete("raid","set").isEmpty();
         assert complete("progress","").size()==92;
         admin=true;
         assert complete("edit","").size()==102;
+        assert complete("raid","movespawner","").size()==10;
+        assert complete("raid","movespawner","cyan_vault","guard").size()==3;
+        assert complete("pre").contains("prestige");
         System.out.println("PASS: permission boundary, editor coverage, and non-admin completions.");
         Rules rules = new Rules(YamlConfiguration.loadConfiguration(new File("res/gameplay.yml")));
         Gameplay game = new Gameplay(prison,rules);

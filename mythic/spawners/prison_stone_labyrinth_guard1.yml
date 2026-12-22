@@ -1,0 +1,28 @@
+# MythicMobs floor anchor. Preserve staff moves when updating.
+prison_stone_labyrinth_guard1:
+  SpawnerGroup: prison_stone_labyrinth
+  MobName: PrisonMazeKeeper
+  World: world_prison
+  X: 3499
+  Y: 159
+  Z: 4639
+  Yaw: 0.0
+  Pitch: 0.0
+  Radius: 0
+  RadiusY: 0
+  UseTimer: false
+  MaxMobs: '1'
+  MobLevel: '1'
+  MobsPerSpawn: 1
+  Cooldown: 45
+  Warmup: 30
+  CheckForPlayers: true
+  ActivationRange: 32
+  ScalingRange: 0
+  LeashRange: 0
+  HealOnLeash: false
+  ResetThreatOnLeash: false
+  Breakable: false
+  ShowFlames: false
+  Conditions: []
+  SpawnConditions: []

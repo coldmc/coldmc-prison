@@ -37,8 +37,31 @@ final class Rules {
     final int unlock, expert, master, length, limit, interval, duration, goldEvery;
     final int maxActive, cooldown, idle, bounty;
     final double chance;
+    final int firstCents, stepCents, prestigeBonus, prestigeLimit;
+
+    // Hundredths of a cent keep fractional prestige bonuses across payout batches.
+    long price(Mine mine, int prestige) {
+        long cents = firstCents + (long) Math.max(0, mine.index - 1) * stepCents;
+        return cents * (100L + (long) Math.min(prestigeLimit, prestige) * prestigeBonus);
+    }
+
+    static String coins(long units) {
+        return java.math.BigDecimal.valueOf(units, 4).stripTrailingZeros().toPlainString();
+    }
+
+    private static int bounded(ConfigurationSection c, String key, int fallback, int min, int max) {
+        String path = "mining-coins." + key;
+        if (!c.contains(path)) return fallback;
+        int n = c.getInt(path);
+        if (!c.isInt(path) || n < min || n > max) throw new IllegalArgumentException("Invalid " + path);
+        return n;
+    }
 
     Rules(ConfigurationSection c) {
+        firstCents = bounded(c, "first-mine-cents", 20, 1, 100000);
+        stepCents = bounded(c, "extra-cents-per-mine", 2, 0, 10000);
+        prestigeBonus = bounded(c, "prestige-bonus-percent", 5, 1, 100);
+        prestigeLimit = bounded(c, "prestige-limit", 10, 1, 100);
         unlock = positive(c, "progress.unlock");
         expert = positive(c, "progress.expert");
         master = positive(c, "progress.master");

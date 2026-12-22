@@ -1,0 +1,28 @@
+# MythicMobs floor anchor. Preserve staff moves when updating.
+prison_nether_stronghold_guard1:
+  SpawnerGroup: prison_nether_stronghold
+  MobName: PrisonCinderTusks
+  World: world_prison
+  X: 4209
+  Y: 112
+  Z: 3958
+  Yaw: 0.0
+  Pitch: 0.0
+  Radius: 0
+  RadiusY: 0
+  UseTimer: false
+  MaxMobs: '1'
+  MobLevel: '1'
+  MobsPerSpawn: 1
+  Cooldown: 45
+  Warmup: 30
+  CheckForPlayers: true
+  ActivationRange: 32
+  ScalingRange: 0
+  LeashRange: 0
+  HealOnLeash: false
+  ResetThreatOnLeash: false
+  Breakable: false
+  ShowFlames: false
+  Conditions: []
+  SpawnConditions: []

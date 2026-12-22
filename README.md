@@ -1,7 +1,7 @@
 # Prison
 
 ColdMC's prison-mines plugin for Paper 1.21.11 (FastAsyncWorldEdit required; WorldGuard, Nexo,
-MythicMobs and MMOCore optional). It pastes each prison schematic, boxes it in barriers, refills
+MythicMobs, Vault and MMOCore optional). It pastes each prison schematic, boxes it in barriers, refills
 its mining cube with a weighted random mix (vanilla blocks or Nexo custom blocks), pays MMOCore
 Mining experience for blocks MMOCore does not list, and runs each prison as a small dungeon with
 mobs, elites and rare bosses.
@@ -9,7 +9,7 @@ mobs, elites and rare bosses.
 Build with `./build.sh`. The plugin reads generated defaults from `plugins/Prison/mines.yml` and
 `raids.yml`. In-game settings live in `overrides.yml` and survive regeneration and reloads.
 
-## Prison 1.2 gameplay
+## Prison 1.3 gameplay
 
 Use `/prison edit [id]` with `prison.admin` for the paged editor. The three pages cover 92
 prisons and ten raids. Click a location to visit, set or restore its arrival point or awaken
@@ -21,6 +21,7 @@ manually. Nothing activates historical automatic cubes.
 | --- | --- |
 | `/prison mines` | Browse mining areas, today's effects and personal ranks. Click an unlocked mine to travel. |
 | `/prison progress [id]` or `mastery [id]` | Check blocks mined, open areas and mastery. |
+| `/prison prestige` | Check mastery and the next permanent mining bonus. Use `/prison prestige confirm` to reset. |
 | `/prison raids` | Visit any shared Raid Dungeon at any time. See its boss, cache and modifier. |
 | `/prison chest` | Open the same personal cache as a chest or barrel in the current raid. |
 | `/prison contracts` and `/prison weekly` | Track automatic mining, looting and boss goals. |
@@ -39,11 +40,43 @@ slot. Caches never store loot in world containers. Progress, claims and banked g
 the player's persistent data. Daily contracts reset at midnight UTC and weeklies each
 Monday. Switching character profiles on the same account does not refresh rewards.
 
+## Coins and prestige
+
+Inside a marked mining area, verified survival and adventure breaks pay Coins through
+Vault. Vanilla and Nexo drops are suppressed. Duplicate break reports share one payment.
+The default rate starts at 0.20 Coins per block and adds 0.02 per prison in the original
+ordering. Change the rates and prestige cap under `mining-coins` in `gameplay.yml`.
+The plugin batches payments once per second per active miner. Pending amounts and
+fractions live in player data. If a deposit fails, mine again or run `/prison collect`
+inside a dungeon to retry. Keep a working Vault economy installed for automatic payment.
+
+Master all 92 prisons and confirm a prestige to reset the mining counts and unlocks.
+Each level permanently adds 5% of the base rate up to ten levels. Raid access, cache
+claims, balances, gold, daily and weekly progress survive. Unlocks still skip unmarked mines.
+
 ## Installing the raid encounters
 
 Install the normal guardians from `mythic/coldmc_prison_raids.yml` into
 `plugins/MythicMobs/Mobs/`. Copy the complete `mythic/Packs/PrisonWorldVariants/`
 folder into `plugins/MythicMobs/Packs/` alongside the jar update.
+
+On first install copy `mythic/spawners/prison_*.yml` to the server's
+`plugins/MythicMobs/spawners/` directory. MythicMobs reads one spawner per file. It owns these files, including
+staff moves. Preserve them on future upgrades. Each raid has four points named
+`prison_<raid>_boss` and `prison_<raid>_guard1` through `guard3`. Use the raid editor
+or stand at the intended feet position and enter
+`/prison raid movespawner mushroom_hollow guard1`. List the positions and mob counts
+with `/prison raid spawners mushroom_hollow`. Existing mobs stay in place until the
+next spawn. Both commands require `prison.admin`.
+
+Keep `UseTimer: false`, both radii zero in YAML, and one mob per point. MythicMobs
+5.11.2 reads a vertical radius of zero as one. With a horizontal radius of zero,
+both values keep the spawn fixed. Prison activates the native spawners from
+its occupancy check. MythicMobs applies its conditions,
+warmup, cooldown and mob count. Native activation is gated to prevent a second timer
+bypassing the fight limits. Guards activate within 32 blocks and bosses within 56.
+The raid stays open when a point is missing, obstructed or outside loaded terrain.
+
 Run `/usr/bin/python3 tools/raid_templates.py [server-directory]` with PyYAML to regenerate
 both sets after a base rebalance. Each base ID in `gameplay.yml` maps to a separate
 `worldvariant_<id>` mob. Each copy declares 10× health, 2× damage and a Minecraft

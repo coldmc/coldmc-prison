@@ -12,6 +12,8 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.BlockDropItemEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,6 +27,8 @@ final class Mining implements Listener {
     private final Gameplay game;
     private final Prison plugin;
     private final Map<Block, Broken> pending = new HashMap<>();
+    private final Set<Player> payouts = new HashSet<>();
+    private boolean paymentWarning;
     private final Map<Mine, Set<Pos>> veins = new HashMap<>();
     private record Broken(Mine mine, Player player, String id, boolean custom) {}
     private record Pos(int x, int y, int z) {
@@ -52,6 +56,22 @@ final class Mining implements Listener {
         if (locked(e.getBlock(), e.getPlayer())) e.setCancelled(true);
     }
 
+    private boolean inMine(Block b, Player p) {
+        if (!b.getWorld().getName().equals(plugin.worldName) || !Progress.eligible(p)) return false;
+        Location l = b.getLocation();
+        return game.at(l) instanceof Mine m && m.inCube(l);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void drops(BlockBreakEvent e) {
+        if (inMine(e.getBlock(), e.getPlayer())) e.setDropItems(false);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void extraDrops(BlockDropItemEvent e) {
+        if (inMine(e.getBlock(), e.getPlayer())) e.setCancelled(true);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void broken(BlockBreakEvent e) {
         Block b = e.getBlock();
@@ -67,6 +87,11 @@ final class Mining implements Listener {
         public void authorize(com.nexomc.nexo.api.events.custom_block.NexoBlockBreakEvent e) {
             if (mining.locked(e.getBlock(), e.getPlayer())) e.setCancelled(true);
         }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void drops(com.nexomc.nexo.api.events.custom_block.NexoBlockBreakEvent e) {
+            if (mining.inMine(e.getBlock(), e.getPlayer()))
+                e.setDrop(com.nexomc.nexo.utils.drops.Drop.Companion.emptyDrop());
+        }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void broken(com.nexomc.nexo.api.events.custom_block.NexoBlockBreakEvent e) {
             mining.record(e.getBlock(), e.getPlayer(), e.getMechanic().getItemID());
@@ -77,20 +102,56 @@ final class Mining implements Listener {
         Location loc = b.getLocation();
         if (!(game.at(loc) instanceof Mine m) || !m.inCube(loc) || m.filling || !Progress.eligible(p)) return;
         String id = custom == null ? b.getType().name() : "nexo:" + custom;
-        if (!m.materials.contains(id)) return;
-        if (pending.isEmpty()) Bukkit.getScheduler().runTask(plugin, this::verify);
+        if (custom == null && (b.getType().isAir() || b.getType() == org.bukkit.Material.BARRIER
+                || b.getType() == org.bukkit.Material.BEDROCK)) return;
+        if (pending.isEmpty()) Bukkit.getScheduler().runTask(plugin, () -> verify());
         pending.putIfAbsent(b, new Broken(m, p, id, custom != null));
     }
 
-    void reset(Mine mine) {
-        veins.remove(mine);
-        pending.values().removeIf(b -> b.mine == mine);
+    void pay(Player player, boolean report) {
+        payouts.remove(player);
+        Progress state = game.progress(player);
+        long amount = state.pay(coins -> Hooks.deposit(player, coins));
+        if (amount < 0 && !paymentWarning) {
+            plugin.getLogger().warning("Coin deposit failed. Pending payments are saved for the next break or /prison collect.");
+            paymentWarning = true;
+        } else if (amount > 0) paymentWarning = false;
+        if (report && amount != 0) player.sendMessage(amount < 0
+                ? "§eCoin payment unavailable. Your balance is saved."
+                : "§6Deposited " + Rules.coins(amount) + " coins.");
     }
 
-    private void verify() {
+    void flush() {
+        if (!payouts.isEmpty()) for (Player p : Set.copyOf(payouts)) pay(p, false);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void quit(PlayerQuitEvent e) {
+        Player player = e.getPlayer();
+        if (!pending.isEmpty()) verify(player);
+        if (payouts.contains(player)) pay(player, false);
+    }
+
+    void close() {
+        if (!pending.isEmpty()) verify();
+        flush();
+    }
+
+    void reset(Mine mine) {
+        if (!pending.isEmpty()) verify();
+        veins.remove(mine);
+    }
+
+    private void verify() { verify(null); }
+
+    private void verify(Player leaving) {
         if (plugin.game != game) return;
         Map<Block, Broken> batch = new HashMap<>(pending);
-        pending.clear();
+        if (leaving == null) pending.clear();
+        else {
+            batch.values().removeIf(hit -> hit.player != leaving);
+            pending.keySet().removeAll(batch.keySet());
+        }
         long now = System.currentTimeMillis();
         for (var entry : batch.entrySet()) {
             Block b = entry.getKey();
@@ -101,12 +162,14 @@ final class Mining implements Listener {
             mine.broken++;
             Set<Pos> nodes = veins.get(mine);
             boolean treasure = nodes != null && nodes.remove(new Pos(b));
-            if (!p.isOnline() || !Progress.eligible(p) || p.getWorld() != b.getWorld()) continue;
+            if (leaving == null && !p.isOnline()) continue;
             Progress state = new Progress(p, game.rules, now);
-            if (!game.unlocked(state, mine)) continue;
+            state.credit(mine);
+            payouts.add(p);
+            if (!mine.materials.contains(hit.id) || !game.unlocked(state, mine)) continue;
             double xp = hit.custom ? plugin.nexoExp.getOrDefault(hit.id.substring(5), 0.0)
                     : plugin.extraExp.getOrDefault(hit.id, 0.0);
-            Hooks.miningExp(p, xp, b.getLocation());
+            if (leaving == null) Hooks.miningExp(p, xp, b.getLocation());
             Rules.Modifier mod = Rules.modifier(mine, state.day);
             boolean rush = game.rules.rush(now);
             state.mined(mine, game.next(mine), mod, rush);

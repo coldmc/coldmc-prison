@@ -34,6 +34,7 @@ final class Encounters implements Listener {
         final Dungeon home;
         final LivingEntity boss;
         final Set<UUID> contributors = new HashSet<>();
+        String guard;
         long emptySince;
         int phases;
         Fight(Dungeon home, LivingEntity boss) { this.home = home; this.boss = boss; }
@@ -43,6 +44,7 @@ final class Encounters implements Listener {
     private final Prison plugin;
     private final Map<UUID, Fight> fights = new HashMap<>();
     private final Map<Raid, Fight> raids = new HashMap<>();
+    private final Map<String, Fight> guards = new HashMap<>();
     private final List<Raid> rotation;
     private int cursor;
 
@@ -59,9 +61,13 @@ final class Encounters implements Listener {
 
     private void remove(Fight f) {
         fights.remove(f.boss.getUniqueId());
-        if (f.home instanceof Raid r) raids.remove(r, f);
+        if (f.guard != null) guards.remove(f.guard, f);
+        else if (f.home instanceof Raid r) raids.remove(r, f);
         else if (f.home instanceof Mine m && f.boss.getUniqueId().equals(m.boss)) m.boss = null;
-        if (f.boss.isValid() && !f.boss.isDead()) f.boss.remove();
+        if (f.boss.isValid() && !f.boss.isDead()) {
+            if (f.home instanceof Raid && game.spawners != null) game.spawners.despawn(f.boss);
+            else f.boss.remove();
+        }
     }
 
     private long remaining(World w, Raid r, long now) {
@@ -93,13 +99,21 @@ final class Encounters implements Listener {
                 else if (now - f.emptySince >= game.rules.idle * 1000L) remove(f);
             }
         }
-        // Round-robin, at most one bounded search each second, including when all raids are full.
-        if (rotation.isEmpty() || raids.size() >= game.rules.maxActive || plugin.busy.get()) return;
-        Raid raid = rotation.get(cursor);
-        cursor = (cursor + 1) % rotation.size();
-        List<Player> here = occupied.get(raid);
-        if (here != null && !raids.containsKey(raid) && remaining(world, raid, now) == 0)
-            awaken(raid, here);
+        // Visit one occupied raid each second, including when all boss slots are taken.
+        if (rotation.isEmpty() || game.spawners == null || plugin.busy.get() || occupied.isEmpty()) return;
+        for (int i = 0; i < rotation.size(); i++) {
+            Raid raid = rotation.get(cursor);
+            cursor = (cursor + 1) % rotation.size();
+            List<Player> here = occupied.get(raid);
+            if (here == null) continue;
+            if (raids.size() < game.rules.maxActive && !raids.containsKey(raid) && remaining(world, raid, now) == 0)
+                awaken(raid, here);
+            // Stagger the guards. The native spawner handles cooldowns and warmup.
+            String role = RaidSpawners.ROLES.get(1 + raid.guardCursor);
+            raid.guardCursor = (raid.guardCursor + 1) % 3;
+            if (!guards.containsKey(RaidSpawners.name(raid, role))) game.spawners.activate(raid, role, here);
+            break;
+        }
     }
 
     String awaken(Raid r, List<Player> here) {
@@ -107,25 +121,29 @@ final class Encounters implements Listener {
         if (w == null || plugin.busy.get() || here.isEmpty()) return "§7Needs an occupied raid and no active build.";
         if (raids.containsKey(r) || raids.size() >= game.rules.maxActive || remaining(w, r, System.currentTimeMillis()) > 0)
             return status(r);
-        String kind = game.rules.raidTemplate(r);
-        String type = Hooks.mythicType(kind);
-        if (type == null) return "§cMissing MythicMobs template for " + r.name;
-        Location near = here.get(plugin.rnd.nextInt(here.size())).getLocation();
-        Raid.Space space = Raid.Space.forType(type);
-        Location spot = plugin.spot(w, r, near, space);
-        if (spot == null) return "§7No clear, loaded ground nearby.";
-        Entity mob = Hooks.mythic(kind, spot);
-        if (!(mob instanceof LivingEntity boss) || !boss.isValid() || boss.isDead()) {
-            if (mob != null) mob.remove();
-            return "§cCould not create " + kind;
+        return game.spawners == null ? "§cMythicMobs unavailable" : game.spawners.activate(r, "boss", here);
+    }
+
+    String register(Raid r, String role, LivingEntity boss, Location spot, Raid.Space space, List<Player> here) {
+        if (fights.containsKey(boss.getUniqueId())) return status(r);
+        if (!role.equals("boss")) {
+            Fight guard = new Fight(r, boss);
+            guard.guard = RaidSpawners.name(r, role);
+            if (!space.at(spot).contains(boss.getBoundingBox()) || guards.putIfAbsent(guard.guard, guard) != null) {
+                game.spawners.despawn(boss);
+                return "§cUnexpected guard at " + guard.guard;
+            }
+            boss.setPersistent(false);
+            fights.put(boss.getUniqueId(), guard);
+            return "§aGuard active";
         }
         // Scale is absolute. Some adapters apply the template one tick later.
         AttributeInstance scale = boss.getAttribute(Attribute.SCALE);
         if (scale != null && scale.getBaseValue() != 4.0) scale.setBaseValue(4.0);
         if (scale == null || Math.abs(scale.getValue() - 4.0) > .001
                 || !space.at(spot).contains(boss.getBoundingBox())) {
-            boss.remove();
-            return "§cIncompatible size for " + kind;
+            game.spawners.despawn(boss);
+            return "§cIncompatible size for " + r.name;
         }
         boss.setPersistent(false);
         boss.setRemoveWhenFarAway(false);
@@ -138,7 +156,7 @@ final class Encounters implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void teleport(EntityTeleportEvent e) {
-        if (raids.isEmpty()) return;
+        if (raids.isEmpty() && guards.isEmpty()) return;
         Fight f = fights.get(e.getEntity().getUniqueId());
         if (f != null && f.home instanceof Raid && (e.getTo() == null || game.at(e.getTo()) != f.home))
             e.setCancelled(true);
@@ -147,7 +165,7 @@ final class Encounters implements Listener {
     // The Mythic variant already has 2x damage. Only enforce the encounter boundary here.
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void outgoing(EntityDamageByEntityEvent e) {
-        if (raids.isEmpty()) return;
+        if (raids.isEmpty() && guards.isEmpty()) return;
         Entity source = e.getDamageSource().getCausingEntity();
         if (source == null) source = e.getDamager();
         Fight f = fights.get(source.getUniqueId());
@@ -159,7 +177,7 @@ final class Encounters implements Listener {
     public void hit(EntityDamageEvent e) {
         if (fights.isEmpty()) return;
         Fight f = fights.get(e.getEntity().getUniqueId());
-        if (f == null || e.getFinalDamage() <= 0) return;
+        if (f == null || f.guard != null || e.getFinalDamage() <= 0) return;
         if (e.getDamageSource().getCausingEntity() instanceof Player p && Progress.eligible(p)
                 && game.at(p.getLocation()) == f.home) f.contributors.add(p.getUniqueId());
         double after = f.boss.getHealth() - e.getFinalDamage();
@@ -194,6 +212,7 @@ final class Encounters implements Listener {
         if (fights.isEmpty()) return;
         Fight f = fights.remove(e.getEntity().getUniqueId());
         if (f == null) return;
+        if (f.guard != null) { guards.remove(f.guard, f); return; }
         if (f.home instanceof Mine m) { m.boss = null; return; }
         Raid r = (Raid) f.home;
         raids.remove(r);

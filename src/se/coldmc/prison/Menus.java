@@ -151,11 +151,14 @@ final class Menus implements Listener {
                 ui.button(i % 45, !m.hasCube() ? Material.GRAY_DYE : game.unlocked(state, m) ? Material.IRON_PICKAXE : Material.IRON_BARS,
                         "§6" + m.title(), () -> game.travel(p, m), "§7" + m.newMaterial,
                         "§f" + Rules.rankName(game.rules.rank(blocks)) + " • " + blocks + " blocks",
+                        "§6" + Rules.coins(game.rules.price(m, state.prestige())) + " coins per block",
                         "§7" + mod.description, game.access(state, m));
             }
         }
         if (page > 0) ui.button(45, Material.ARROW, "§ePrevious", () -> list(p, admin, page - 1));
         if (page + 1 < pages) ui.button(53, Material.ARROW, "§eNext", () -> list(p, admin, page + 1));
+        if (!admin) ui.button(50, Material.NETHER_STAR, "§6Prestige " + state.prestige(),
+                () -> game.command(p, "prestige", new String[]{"prestige"}), "§7Check progress and next bonus");
         if (admin) ui.button(49, Material.ENDER_CHEST, "§eJump to raids", () -> list(p, true, game.ordered.size() / 45));
         else ui.button(49, Material.BOOK, "§6My progress", () -> game.show(p, new String[]{"progress"}));
         p.openInventory(ui.inventory);
@@ -181,6 +184,14 @@ final class Menus implements Listener {
             ui.button(22, Material.BOOK, "§eChoose guardian", () -> guardians(p, m, page), "§7Or use /prison setboss " + m.id + " <id>");
             ui.button(23, Material.RED_DYE, "§cClear guardian list", () -> confirm(p, d, page, "clearboss " + m.id));
         } else {
+            if (game.spawners != null) {
+                for (String role : RaidSpawners.ROLES) {
+                    int slot = 20 + RaidSpawners.ROLES.indexOf(role);
+                    ui.button(slot, Material.SPAWNER, "§eMove " + role + " here",
+                            () -> confirm(p, d, page, "raid movespawner " + d.id + " " + role),
+                            game.spawners.describe((Raid) d, role), "§7Stand at the new point first.");
+                }
+            }
             ui.button(16, Material.CHEST, "§6Personal cache", () -> cache(p, (Raid) d), "§7Preview your own cache while inside.");
         }
         p.openInventory(ui.inventory);

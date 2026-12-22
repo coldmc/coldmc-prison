@@ -14,7 +14,7 @@ import java.util.Map;
 
 /** One spatial index, shared by mining, chest access, encounter checks and the existing heartbeat. */
 final class Gameplay {
-    static final List<String> PUBLIC = List.of("mines", "progress", "mastery", "contracts", "weekly",
+    static final List<String> PUBLIC = List.of("mines", "progress", "mastery", "prestige", "contracts", "weekly",
             "collect", "chest", "modifiers", "rush", "raids", "help");
     final Prison plugin;
     final Rules rules;
@@ -24,6 +24,7 @@ final class Gameplay {
     private List<Mine> ready;
     private final Map<Mine, Mine> previous = new HashMap<>(), next = new HashMap<>();
     final Encounters encounters;
+    RaidSpawners spawners;
     final Mining mining;
     final Menus menus;
     private boolean lastRush;
@@ -111,6 +112,26 @@ final class Gameplay {
         if (rules.rush(System.currentTimeMillis())) p.sendMessage(rushText(System.currentTimeMillis()));
     }
 
+    private void prestige(Player p, String[] args) {
+        Progress state = progress(p);
+        int level = state.prestige();
+        long mastered = ordered.stream().filter(m -> state.blocks(m) >= rules.master).count();
+        p.sendMessage("§6Prestige " + level + "/" + rules.prestigeLimit + " §f• +" + level * rules.prestigeBonus
+                + "% mining coins • " + mastered + "/" + ordered.size() + " mastered");
+        if (level >= rules.prestigeLimit) { p.sendMessage("§aMaximum prestige reached."); return; }
+        if (ordered.size() < 92 || mastered != ordered.size()) {
+            p.sendMessage("§7Master all 92 prisons to prestige. Each level adds " + rules.prestigeBonus + "% mining coins.");
+            return;
+        }
+        if (args.length != 2 || !args[1].equalsIgnoreCase("confirm")) {
+            p.sendMessage("§ePrestiging clears every mining rank and unlock. Your money, banked gold, raid rewards and contracts stay.");
+            p.sendMessage("§6Type /prison prestige confirm to start over with +" + (level + 1) * rules.prestigeBonus + "% mining coins.");
+            return;
+        }
+        if (state.prestige(ordered))
+            p.sendMessage("§aPrestige " + state.prestige() + "! +" + state.prestige() * rules.prestigeBonus + "% mining coins. Start again in /prison mines.");
+    }
+
     void show(Player p, String[] a) {
         Progress progress = progress(p);
         int cleared = 0, mastered = 0;
@@ -123,6 +144,8 @@ final class Gameplay {
         }
         p.sendMessage("§6Prisons §f" + cleared + "/" + ordered.size() + " cleared • " + mastered
                 + " mastered • " + ready.size() + " open §7(/prison mines)");
+        p.sendMessage("§6Prestige " + progress.prestige() + " §7• +" + progress.prestige() * rules.prestigeBonus
+                + "% mining coins • " + Rules.coins(progress.pending()) + " pending • /prison prestige");
         if (a.length > 1) current = plugin.mines.get(a[1].toLowerCase(Locale.ROOT));
         else if (at(p.getLocation()) instanceof Mine here) current = here;
         if (current == null) {
@@ -132,6 +155,7 @@ final class Gameplay {
         } else {
             int n = progress.blocks(current);
             p.sendMessage("§f" + current.title() + " §7• " + n + " blocks • " + Rules.rankName(rules.rank(n))
+                    + " • " + Rules.coins(rules.price(current, progress.prestige())) + " coins per block"
                     + (unlocked(progress, current) ? "" : " • " + access(progress, current)));
         }
         p.sendMessage("§7Unlock the next mine at " + rules.unlock + " blocks. Expert " + rules.expert
@@ -141,18 +165,21 @@ final class Gameplay {
     boolean command(CommandSender s, String sub, String[] a) {
         if (!PUBLIC.contains(sub)) return false;
         if (sub.equals("help")) {
-            s.sendMessage("§6/prison mines | progress [id] | mastery [id] | contracts | weekly | collect | rush | modifiers | raids | chest");
+            s.sendMessage("§6/prison mines | progress [id] | mastery [id] | prestige | contracts | weekly | collect | rush | modifiers | raids | chest");
             return !Prison.admin(s);
         }
         if (sub.equals("rush")) { s.sendMessage(rushText(System.currentTimeMillis())); return true; }
         if (!(s instanceof Player p)) { s.sendMessage("§7Use this command in game."); return true; }
         switch (sub) {
+            case "prestige" -> prestige(p, a);
             case "mines" -> menus.list(p, false, 0);
             case "progress", "mastery" -> show(p, a);
             case "contracts", "weekly" -> progress(p).board(sub.equals("weekly"));
             case "collect" -> {
-                if (Progress.eligible(p) && at(p.getLocation()) != null) progress(p).collect();
-                else p.sendMessage("§7Collect gold inside a dungeon in survival or adventure mode.");
+                if (Progress.eligible(p) && at(p.getLocation()) != null) {
+                    mining.pay(p, true);
+                    progress(p).collect();
+                } else p.sendMessage("§7Collect gold inside a dungeon in survival or adventure mode.");
             }
             case "chest" -> {
                 if (at(p.getLocation()) instanceof Raid r) menus.cache(p, r);

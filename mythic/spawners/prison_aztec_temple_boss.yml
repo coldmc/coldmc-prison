@@ -1,0 +1,28 @@
+# MythicMobs floor anchor. Preserve staff moves when updating.
+prison_aztec_temple_boss:
+  SpawnerGroup: prison_aztec_temple
+  MobName: worldvariant_PrisonSunFang
+  World: world_prison
+  X: 2742
+  Y: 166
+  Z: 3962
+  Yaw: 0.0
+  Pitch: 0.0
+  Radius: 0
+  RadiusY: 0
+  UseTimer: false
+  MaxMobs: '1'
+  MobLevel: '1'
+  MobsPerSpawn: 1
+  Cooldown: 8
+  Warmup: 0
+  CheckForPlayers: true
+  ActivationRange: 56
+  ScalingRange: 0
+  LeashRange: 0
+  HealOnLeash: false
+  ResetThreatOnLeash: false
+  Breakable: false
+  ShowFlames: false
+  Conditions: []
+  SpawnConditions: []

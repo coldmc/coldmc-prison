@@ -3,6 +3,12 @@ progress:
   unlock: 128
   expert: 512
   master: 2048
+# Coins are paid through Vault. One hundred cents make one coin.
+mining-coins:
+  first-mine-cents: 20
+  extra-cents-per-mine: 2
+  prestige-bonus-percent: 5
+  prestige-limit: 10
 # Treasure veins mark up to three neighbouring blocks. Chances per mined block.
 treasure:
   chance: 0.006

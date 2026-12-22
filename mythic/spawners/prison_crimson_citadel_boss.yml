@@ -1,0 +1,28 @@
+# MythicMobs floor anchor. Preserve staff moves when updating.
+prison_crimson_citadel_boss:
+  SpawnerGroup: prison_crimson_citadel
+  MobName: worldvariant_PrisonCrimsonRegent
+  World: world_prison
+  X: 2406
+  Y: 141
+  Z: 4040
+  Yaw: 0.0
+  Pitch: 0.0
+  Radius: 0
+  RadiusY: 0
+  UseTimer: false
+  MaxMobs: '1'
+  MobLevel: '1'
+  MobsPerSpawn: 1
+  Cooldown: 8
+  Warmup: 0
+  CheckForPlayers: true
+  ActivationRange: 56
+  ScalingRange: 0
+  LeashRange: 0
+  HealOnLeash: false
+  ResetThreatOnLeash: false
+  Breakable: false
+  ShowFlames: false
+  Conditions: []
+  SpawnConditions: []

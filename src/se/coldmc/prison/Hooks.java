@@ -16,6 +16,16 @@ final class Hooks {
         return Bukkit.getPluginManager().isPluginEnabled(p);
     }
 
+    static boolean deposit(Player p, double coins) {
+        if (!on("Vault")) return false;
+        try {
+            var economy = Bukkit.getServicesManager().load(net.milkbowl.vault.economy.Economy.class);
+            return economy != null && economy.isEnabled() && economy.depositPlayer(p, coins).transactionSuccess();
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     static BlockData nexoBlockData(String id) {
         if (!on("Nexo")) return null;
         try {

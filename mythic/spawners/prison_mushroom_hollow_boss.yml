@@ -1,0 +1,28 @@
+# MythicMobs floor anchor. Preserve staff moves when updating.
+prison_mushroom_hollow_boss:
+  SpawnerGroup: prison_mushroom_hollow
+  MobName: worldvariant_PrisonSporekeeper
+  World: world_prison
+  X: 1142
+  Y: 90
+  Z: 4039
+  Yaw: 0.0
+  Pitch: 0.0
+  Radius: 0
+  RadiusY: 0
+  UseTimer: false
+  MaxMobs: '1'
+  MobLevel: '1'
+  MobsPerSpawn: 1
+  Cooldown: 8
+  Warmup: 0
+  CheckForPlayers: true
+  ActivationRange: 56
+  ScalingRange: 0
+  LeashRange: 0
+  HealOnLeash: false
+  ResetThreatOnLeash: false
+  Breakable: false
+  ShowFlames: false
+  Conditions: []
+  SpawnConditions: []
