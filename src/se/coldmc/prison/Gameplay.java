@@ -5,6 +5,7 @@ import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -28,6 +29,8 @@ final class Gameplay {
     final Mining mining;
     final Menus menus;
     private boolean lastRush;
+    private record Wave(Mine mine, List<Player> players) {}
+    private final ArrayDeque<Wave> waves = new ArrayDeque<>();
 
     Gameplay(Prison plugin, Rules rules) {
         this.plugin = plugin;
@@ -89,6 +92,24 @@ final class Gameplay {
         }
         lastRush = rush;
         return occupied;
+    }
+
+    // Multiple occupied mines can be due on one heartbeat. Keep collision probes and mob
+    // creation on the server thread, at most one mine per tick, with no idle timer.
+    void queueWave(Mine mine, List<Player> players) {
+        waves.addLast(new Wave(mine, players));
+        if (waves.size() == 1) plugin.onMain(this::runWave);
+    }
+
+    private void runWave() {
+        if (plugin.game != this) return;
+        Wave wave = waves.removeFirst();
+        if (!waves.isEmpty()) plugin.onMain(this::runWave);
+        World w = plugin.world();
+        if (w == null || wave.mine.filling || plugin.busy.get()) return;
+        var here = wave.players.stream().filter(p -> p.isOnline() && !p.isDead() && Progress.eligible(p)
+                && at(p.getLocation()) == wave.mine).toList();
+        if (!here.isEmpty()) plugin.wave(w, wave.mine, here);
     }
 
     String rushText(long now) {

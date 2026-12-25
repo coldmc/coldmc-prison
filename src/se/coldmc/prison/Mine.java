@@ -23,9 +23,9 @@ final class Mine extends Dungeon {
     final List<String> mobs, bosses;
 
     // runtime
-    long lastReset, lastBoss, emptySince = -1;
+    long lastReset, lastBoss, retryAfter, emptySince = -1;
     int broken, resets;
-    volatile boolean filling;
+    boolean filling;
     final Set<String> materials = new HashSet<>();
     final Set<UUID> alive = new HashSet<>();
     UUID boss;

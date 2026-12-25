@@ -110,9 +110,10 @@ final class Rules {
 
     static int day(long now) { return (int) Math.floorDiv(now, 86400000L); }
     static int week(int day) { return Math.floorDiv(day + 3, 7); } // 1970-01-01 was Thursday
+    private static final Modifier[] MODIFIERS = Modifier.values();
     static Modifier modifier(Dungeon d, int day) {
         int rotation = Math.floorMod(day + d.id.hashCode(), 3);
-        return Modifier.values()[rotation + (d instanceof Raid ? 3 : 0)];
+        return MODIFIERS[rotation + (d instanceof Raid ? 3 : 0)];
     }
 
     Loot cache(UUID owner, Raid raid, int day) {

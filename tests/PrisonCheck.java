@@ -35,12 +35,32 @@ public final class PrisonCheck {
     static ConsoleCommandSender console;
     static World world;
     static boolean admin=true;
-    static boolean blocked, floor=true, liquid, loaded=true, queued;
+    static boolean blocked, floor=true, liquid, loaded=true, queued, chunkLoaded=true, allowLift=true;
+    static final Thread primary=Thread.currentThread();
+    static final Queue<Runnable> main=new ArrayDeque<>(), workers=new ArrayDeque<>();
+    static java.util.concurrent.CompletableFuture<Chunk> chunk;
+    static final List<String> fills=new ArrayList<>();
+    static boolean failFill;
+    static void worker() {
+        var task=new java.util.concurrent.FutureTask<Void>(workers.remove(),null);
+        Thread.ofPlatform().start(task);
+        try {task.get(10, java.util.concurrent.TimeUnit.SECONDS);} catch(Exception e) {throw new AssertionError(e);}
+    }
+    static void drain() {
+        int count=0;
+        while(!workers.isEmpty() || !main.isEmpty()){
+            assert workers.size()<=1;
+            if(++count>1000)throw new AssertionError("queue stuck");
+            if(!workers.isEmpty())worker(); else main.remove().run();
+        }
+    }
+    static void requireMain() {assert Thread.currentThread()==primary : "worker touched live server state";}
     static Location standing, arrival;
     static List<String> messages = new ArrayList<>();
     static String run(CommandSender sender, String line) {
         messages.clear(); arrival=null;
         if(!prison.onCommand(sender, null, "prison", line.split(" "))) throw new AssertionError(line);
+        drain();
         return String.join(" ",messages);
     }
     static void expect(CommandSender sender, String line, String expected) {
@@ -65,9 +85,10 @@ public final class PrisonCheck {
         return stub(Player.class,(o,m,a)->switch(m.getName()){
             case "getPersistentDataContainer" -> data;
             case "getUniqueId" -> uuid;
+            case "isOnline" -> true;
             case "sendMessage" -> null;
             default -> throw new AssertionError(m);
-        },"getPersistentDataContainer","getUniqueId","sendMessage");
+        },"getPersistentDataContainer","getUniqueId","sendMessage","isOnline");
     }
     static void gameplay(Gameplay game, Rules rules) throws Exception {
         Player first=account(), other=account();
@@ -208,25 +229,43 @@ public final class PrisonCheck {
         put(JavaPlugin.class, prison,"configFile", data.resolve("config.yml").toFile());
         put(JavaPlugin.class, prison,"classLoader", PrisonCheck.class.getClassLoader());
         put(JavaPlugin.class, prison,"logger",Logger.getLogger("Offline"));
-        for (String field : List.of("mines","raids","extraExp","floors","nexoExp")) put(Prison.class,prison,field,new LinkedHashMap<>());
+        for (String field : List.of("mines","raids","extraExp","nexoExp")) put(Prison.class,prison,field,new LinkedHashMap<>());
+        put(Prison.class,prison,"cancel",new AtomicBoolean());
+        prison.refills=new Refills(prison,(w,m)->{
+            requireMain();
+            return () -> {
+                assert Thread.currentThread()!=primary;
+                if(failFill){failFill=false;throw new IOException("test failure");}
+                fills.add(m.id);
+            };
+        });
         Block block=stub(Block.class,(o,m,a)-> liquid,"isLiquid");
-        world=stub(World.class,(o,m,a)-> switch(m.getName()){
+        world=stub(World.class,(o,m,a)-> {requireMain(); return switch(m.getName()){
             case "getName" -> "world_prison";
             case "getPlayers" -> List.of(player);
+            case "isChunkLoaded" -> chunkLoaded;
+            case "getChunkAtAsync" -> chunk=new java.util.concurrent.CompletableFuture<Chunk>();
             case "hasCollisionsIn" -> blocked || (floor && ((BoundingBox)a[0]).getMinY()<standing.getY());
             case "getBlockAt" -> block;
             default -> throw new AssertionError(m);
-        },"getName","hasCollisionsIn","getBlockAt","getPlayers");
-        player=stub(Player.class,(o,m,a)-> switch(m.getName()){
+        };},"getName","hasCollisionsIn","getBlockAt","getPlayers","isChunkLoaded","getChunkAtAsync");
+        player=stub(Player.class,(o,m,a)-> {requireMain();return switch(m.getName()){
             case "getLocation" -> standing.clone();
             case "hasPermission" -> admin;
-            case "teleport" -> { arrival=((Location)a[0]).clone(); yield true; }
+            case "teleport" -> { if(allowLift)arrival=((Location)a[0]).clone(); yield allowLift; }
+            case "teleportAsync" -> { arrival=((Location)a[0]).clone(); yield java.util.concurrent.CompletableFuture.completedFuture(true); }
+            case "getWorld" -> world;
+            case "isOnline" -> true;
             case "sendMessage" -> {messages.add((String)a[0]); yield null;}
             default -> throw new AssertionError(m);
-        },"getLocation","teleport","sendMessage","hasPermission");
+        };},"getLocation","teleport","teleportAsync","sendMessage","hasPermission","getWorld","isOnline");
         console=stub(ConsoleCommandSender.class,(o,m,a)->{messages.add((String)a[0]);return null;},"sendMessage");
         PluginManager pm=stub(PluginManager.class,(o,m,a)->false,"isPluginEnabled");
-        BukkitScheduler scheduler=stub(BukkitScheduler.class,(o,m,a)->{queued=true;return null;},"runTaskAsynchronously");
+        BukkitScheduler scheduler=stub(BukkitScheduler.class,(o,m,a)->{
+            if(m.getName().equals("runTaskAsynchronously")){requireMain();queued=true;workers.add((Runnable)a[1]);}
+            else main.add((Runnable)a[1]);
+            return null;
+        },"runTaskAsynchronously","runTask");
         Server server=stub(Server.class,(o,m,a)->switch(m.getName()){
             case "getWorld" -> loaded && a[0].equals("world_prison")?world:null;
             case "getPlayerExact" -> a[0].equals("Miner") ? player:null;
@@ -280,6 +319,16 @@ public final class PrisonCheck {
         floor=false; expect(player,"setspawn a","dry ground"); floor=true;
         liquid=true; expect(player,"setspawn a","dry ground"); liquid=false;
         assert Files.notExists(file);
+        boolean[] applied={false};
+        prison.saveOverride(player,"a.bosses",List.of("mythic:First"),()->{requireMain();applied[0]=true;});
+        assert !applied[0] && Files.notExists(file) && prison.busy.get();
+        prison.saveOverride(player,"a.bosses",List.of("mythic:Second"),()->{throw new AssertionError();});
+        assert workers.size()==1 && messages.getLast().contains("Wait");
+        worker();
+        assert Files.readString(file).contains("mythic:First") && !applied[0] && prison.busy.get();
+        drain();
+        assert applied[0] && !prison.busy.get();
+        System.out.println("PASS: serialized atomic saves on worker, server thread acknowledgement after success.");
         System.out.println("PASS: completion, validation, wrong world, box, blocked, floating and liquid checks.");
         Files.writeString(file,"a:\n  bosses: ['mythic:KeepMe']\n  cube:\n    min: [40, 81, 3287]\n    max: [48, 89, 3295]\n");
         prison.load();
@@ -308,9 +357,8 @@ public final class PrisonCheck {
         prison.load();
         assert prison.mines.get("a").hasCube();
         standing=new Location(world,40.5,89,3290.5);
-        expect(player,"reset a","Reset 1");
-        assert queued;
-        prison.mines.get("a").filling=false;
+        expect(player,"reset a","Queued 1");
+        assert queued && fills.equals(List.of("a")) && !prison.mines.get("a").filling;
         assert arrival.equals(saved.get("a.spawn")) : "refill sent the player to the wrong spawn";
         System.out.println("PASS: refill relocated the miner to the saved spawn and scheduled the fill.");
         expect(player,"unsetcube a","has no cube");
@@ -326,7 +374,8 @@ public final class PrisonCheck {
         prison.load();
         for(Dungeon d:destinations) tp(player,(d instanceof Raid?"raid ":"")+"tp "+d.id,originals.get(d.spawnKey));
         System.out.println("PASS: saved full position, yaw/pitch, independent restore and reload for all 102, retained bosses on unsetcube.");
-        assert prison.saveOverride(player, "a.cube", Map.of("min",List.of(33,88,3284),"max",List.of(35,90,3286)));
+        prison.saveOverride(player, "a.cube", Map.of("min",List.of(33,88,3284),"max",List.of(35,90,3286)),()->{});
+        drain();
         standing=saved.get("a.spawn").clone().add(5,0,0);
         expect(player,"setspawn a","§aSpawn");
         prison.load();
@@ -354,5 +403,78 @@ public final class PrisonCheck {
         tp(player,"tp a",originals.get("a.spawn"));
         tp(player,"raid tp cyan_vault",originals.get("raids.cyan_vault.spawn"));
         System.out.println("PASS: malformed file stays intact. Invalid overrides fall back to generated spawns.");
+        asyncChecks(data, rules);
+    }
+
+    static void asyncChecks(Path dir, Rules rules) throws Exception {
+        var before=prison.mines.get("a");
+        Files.writeString(dir.resolve("gameplay.yml"),"bad: [config");
+        expect(console,"reload","Could not reload");
+        assert !prison.busy.get() && before==prison.mines.get("a");
+        int[] lo={0,0,0},hi={7,7,7};
+        int[][] inside=Builder.trimBedrock((x,y,z)->x==0 || x==7 || y==0 || z==7,lo,hi);
+        assert Arrays.equals(inside[0],new int[]{1,1,0}) && Arrays.equals(inside[1],new int[]{6,7,6});
+        assert lo[0]==0 && hi[2]==7;
+        assert Builder.trimBedrock((x,y,z)->true,lo,hi)==null;
+        System.out.println("PASS: failed worker reload retained the live layout and selection trim kept the original corners.");
+        Mine a=before, b=prison.mines.get("b");
+        a.cubeMin=new int[]{40,81,3287};a.cubeMax=new int[]{48,89,3295};
+        a.broken=10;
+        standing=new Location(world,40.5,89,3290.5);
+        fills.clear();
+        chunkLoaded=false;
+        assert prison.refills.request(a,true);
+        assert !prison.refills.request(a,true);
+        main.remove().run();
+        assert a.filling && workers.isEmpty() && chunk!=null && !chunk.isDone();
+        chunk.complete(null);drain();
+        assert !a.filling && fills.isEmpty() && a.broken==10;
+        chunkLoaded=true;
+        allowLift=false;
+        assert prison.refills.request(a,true);
+        drain();
+        assert !a.filling && fills.isEmpty() && a.broken==10;
+        allowLift=true;
+        System.out.println("PASS: chunk waits never block and failed loads or cancelled lifts prevent a fill.");
+        for(Mine mine:prison.mines.values()){
+            mine.cubeMin=mine.boxMin.clone();mine.cubeMax=mine.boxMin.clone();
+            assert prison.refills.request(mine,true);
+        }
+        assert main.size()==1 && workers.isEmpty();
+        main.remove().run();
+        assert workers.size()==1 && a.filling && !b.filling;
+        assert !prison.refills.request(a,true);
+        worker();
+        assert a.filling && !b.filling;
+        drain();
+        assert fills.equals(new ArrayList<>(prison.mines.keySet()));
+        assert !prison.refills.active() && a.broken==0 && !a.filling;
+        fills.clear(); failFill=true;
+        a.broken=19;
+        prison.refills.request(a,true);prison.refills.request(b,true);drain();
+        assert fills.equals(List.of("b")) && !a.filling && a.broken==19 && !prison.refills.active();
+        prison.refills.request(a,true);prison.refills.cancelWaiting();drain();
+        assert fills.equals(List.of("b"));
+        System.out.println("PASS: 92 queued resets in order, one worker at a time, failure recovery and cancellation.");
+        var game=new Gameplay(prison,rules);
+        prison.game=game;
+        game.queueWave(a,List.of());
+        game.queueWave(b,List.of());
+        assert main.size()==1;
+        main.remove().run();
+        assert main.size()==1;
+        drain();
+        System.out.println("PASS: coincident waves drain one per tick and discard empty encounters.");
+        var field=Mining.class.getDeclaredField("payouts");field.setAccessible(true);
+        @SuppressWarnings("unchecked") Set<Player> payments=(Set<Player>)field.get(game.mining);
+        for(int i=0;i<19;i++)payments.add(account());
+        game.mining.startPayments();
+        assert payments.size()==11 && main.size()==1;
+        main.remove().run();
+        assert payments.size()==3 && main.size()==1;
+        drain();assert payments.isEmpty();
+        prison.onMain(()->{throw new AssertionError("stale callback");});
+        prison.closing=true;drain();
+        System.out.println("PASS: processed 19 simulated miners in batches of 8/8/3, discarded callbacks after disable.");
     }
 }

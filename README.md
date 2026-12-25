@@ -93,6 +93,23 @@ raid for credit. The world saves a 45-minute cooldown on defeat. After 60 second
 empty the encounter is removed without a defeat reward. Entry never depends on a
 boss, rank, time or party. The plugin adds no HUD, repeating placeholder or chunk ticket.
 
+## Server performance in 1.3.1
+
+Prison reads the starting layout before players can mine. It reads the large floor file
+on the first build that needs it. A worker handles reload parsing, selection scans,
+schematic work and atomic edits to `overrides.yml`. Wait for the confirmation before
+issuing another edit. A rejected edit leaves the previous settings in place.
+
+`/prison reset all` queues each marked mine once. One refill runs at a time.
+Prison waits for the destination chunk asynchronously before lifting a miner.
+A failed lift prevents the fill. Automatic failures wait 30 seconds before retrying.
+`/prison cancel` clears waiting refills and lets an active fill finish.
+
+Entity checks, player inventory and progress, Nexo lookups, MythicMobs activation
+and Vault payments run on the server thread. Simultaneous mine waves are spread
+over successive ticks. Routine payments process up to eight miners per tick.
+Quitting, collecting and shutting down flush outstanding payments immediately.
+
 `/prison reload` validates the gameplay settings before replacing them. It clears live
 encounters and temporary vein markings. A jar change needs a full server restart.
 Run `./build.sh && ./tests/run.sh` for the offline suite with the generated data,
@@ -110,7 +127,7 @@ the mining cube and off its surface, then face the way players should arrive.
 | Test the arrival | `/prison tp a` | `/prison raid tp mushroom_hollow` |
 | Restore the generated spawn | `/prison unsetspawn a` | `/prison raid unsetspawn mushroom_hollow` |
 
-Changes apply immediately. Each spawn stores `[x, y, z, yaw, pitch]` under `<id>.spawn` for a
+Changes apply when the save succeeds. Each spawn stores `[x, y, z, yaw, pitch]` under `<id>.spawn` for a
 mine or `raids.<id>.spawn` for a raid. Refills move miners to the current prison spawn.
 The console can append an exact online player name to either `tp` command for menu travel.
 For example, `prison raid tp mushroom_hollow Alex` sends Alex to Mushroom Hollow.

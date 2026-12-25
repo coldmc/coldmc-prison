@@ -15,26 +15,68 @@ import com.sk89q.worldedit.regions.CuboidRegion;
 import com.sk89q.worldedit.session.ClipboardHolder;
 import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockTypes;
+import com.sk89q.worldedit.world.World;
 import org.bukkit.Bukkit;
-import org.bukkit.Material;
-import org.bukkit.World;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /** Every WorldEdit job: paste a prison, box it in barriers, fill its mining cube, undo an old automatic cube. */
 final class Builder {
     private final Prison plugin;
 
+    private final File schematics, directory;
+    private final Map<String, BlockState> custom = new HashMap<>();
+    private Map<String, List<String>> floorRuns;
+
     Builder(Prison plugin) {
         this.plugin = plugin;
+        directory = plugin.getDataFolder();
+        schematics = new File(Bukkit.getPluginManager().getPlugin("FastAsyncWorldEdit").getDataFolder(), "schematics");
+    }
+
+    // Only called on the server thread, before handing work to the single active editor.
+    static World adapt(org.bukkit.World world) { return BukkitAdapter.adapt(world); }
+
+    void prepareMix(List<Mine> mines) {
+        custom.clear();
+        for (Mine mine : mines) {
+            if (!mine.hasCube()) continue;
+            for (String[] row : mine.mix) {
+                String id = row[0];
+                if (!id.startsWith("nexo:") || custom.containsKey(id)) continue;
+                var data = Hooks.nexoBlockData(id.substring(5));
+                if (data != null) custom.put(id, BukkitAdapter.adapt(data));
+            }
+        }
+    }
+
+    Refills.Fill prepareFill(org.bukkit.World world, Mine mine) {
+        World editWorld = adapt(world);
+        prepareMix(List.of(mine));
+        return () -> fill(editWorld, mine);
+    }
+
+    // Floor runs are only used by build/floors. Parse the large file once, on that worker.
+    private Map<String, List<String>> floors() throws Exception {
+        if (floorRuns != null) return floorRuns;
+        Map<String, List<String>> runs = new HashMap<>();
+        if (new File(directory, "floors.yml").exists()) {
+            var yaml = PrisonData.read(directory, "floors.yml");
+            for (String key : yaml.getKeys(false)) runs.put(key, List.copyOf(yaml.getStringList(key)));
+        }
+        floorRuns = Map.copyOf(runs);
+        return floorRuns;
     }
 
     private EditSession session(World w) {
         // No undo history and no neighbour updates: a prison is millions of blocks, and keeping their
         // history on a 2 GB heap stalled the first build for hours (2026-11-24).
-        return WorldEdit.getInstance().newEditSessionBuilder().world(BukkitAdapter.adapt(w))
+        return WorldEdit.getInstance().newEditSessionBuilder().world(w)
                 .changeSetNull().fastMode(true).limitUnlimited().build();
     }
 
@@ -50,7 +92,7 @@ final class Builder {
         }
         if (paste) floors(w, m);
         try (EditSession es = session(w)) {
-            es.makeFaces(new CuboidRegion(BukkitAdapter.adapt(w), v(m.boxMin), v(m.boxMax)),
+            es.makeFaces(new CuboidRegion(w, v(m.boxMin), v(m.boxMax)),
                     BlockTypes.BARRIER.getDefaultState());
         }
         if (m.hasCube()) fill(w, m);
@@ -80,15 +122,14 @@ final class Builder {
      *  sand left floating, and a floor in the old mine pits. the owner, 2026-11-25. */
     void floors(World w, Mine m) throws Exception {
         String f = m.schematic.substring(m.schematic.lastIndexOf('/') + 1);
-        List<String> runs = plugin.floors.get(f.endsWith(".schematic") ? f.substring(0, f.length() - 10) : f);
+        List<String> runs = floors().get(f.endsWith(".schematic") ? f.substring(0, f.length() - 10) : f);
         if (runs == null || runs.isEmpty()) return;
-        java.util.Map<String, BlockState> states = new java.util.HashMap<>();
-        com.sk89q.worldedit.world.World ww = BukkitAdapter.adapt(w);
+        Map<String, BlockState> states = new HashMap<>();
         int bad = 0;
         try (EditSession es = session(w)) {
             for (String r : runs) {
                 String[] p = r.split(" ");
-                BlockState st = states.computeIfAbsent(p[4], Builder::state);
+                BlockState st = states.computeIfAbsent(p[4], this::state);
                 if (st == null) {
                     bad++;
                     continue;
@@ -109,7 +150,7 @@ final class Builder {
     void clearAuto(World w, Mine m) throws Exception {
         if (m.autoMin == null) return;
         int[] a = m.autoMin, b = m.autoMax;
-        CuboidRegion r = new CuboidRegion(BukkitAdapter.adapt(w), BlockVector3.at(a[0] - 1, a[1] - 1, a[2] - 1),
+        CuboidRegion r = new CuboidRegion(w, BlockVector3.at(a[0] - 1, a[1] - 1, a[2] - 1),
                 BlockVector3.at(b[0] + 1, b[1], b[2] + 1));
         try (EditSession es = session(w)) {
             es.setBlocks((com.sk89q.worldedit.regions.Region) r, BlockTypes.AIR.getDefaultState());
@@ -125,22 +166,23 @@ final class Builder {
             pasteOne(es, r.schematic, v(r.paste));
         }
         try (EditSession es = session(w)) {
-            es.makeFaces(new CuboidRegion(BukkitAdapter.adapt(w), v(r.boxMin), v(r.boxMax)),
+            es.makeFaces(new CuboidRegion(w, v(r.boxMin), v(r.boxMax)),
                     BlockTypes.BARRIER.getDefaultState());
         }
     }
 
     private void pasteOne(EditSession es, String schematic, BlockVector3 minCorner) throws Exception {
-        File f = new File(Bukkit.getPluginManager().getPlugin("FastAsyncWorldEdit").getDataFolder(), "schematics/" + schematic);
+        File f = new File(schematics, schematic);
         ClipboardFormat fmt = ClipboardFormats.findByFile(f);
         if (fmt == null) throw new IllegalStateException("unknown schematic format: " + f);
         Clipboard cb;
         try (ClipboardReader r = fmt.getReader(new FileInputStream(f))) {
             cb = r.read();
         }
-        BlockVector3 to = minCorner.add(cb.getOrigin().subtract(cb.getRegion().getMinimumPoint()));
-        Operations.complete(new ClipboardHolder(cb).createPaste(es).to(to).ignoreAirBlocks(true).build());
-        cb.close();
+        try (cb) {
+            BlockVector3 to = minCorner.add(cb.getOrigin().subtract(cb.getRegion().getMinimumPoint()));
+            Operations.complete(new ClipboardHolder(cb).createPaste(es).to(to).ignoreAirBlocks(true).build());
+        }
     }
 
     /** A fresh random mix in the whole cube. Nexo ores go in as the note-block state Nexo reads them by. */
@@ -161,13 +203,24 @@ final class Builder {
             // the owner, 2026-11-25: the mine is only the minable part - bedrock (and barrier) inside the cube stays
             es.setMask(com.sk89q.worldedit.function.mask.Masks.negate(
                     new com.sk89q.worldedit.function.mask.BlockTypeMask(es, BlockTypes.BEDROCK, BlockTypes.BARRIER)));
-            es.setBlocks((com.sk89q.worldedit.regions.Region) new CuboidRegion(BukkitAdapter.adapt(w), v(m.cubeMin), v(m.cubeMax)), (com.sk89q.worldedit.function.pattern.Pattern) rp);
+            es.setBlocks((com.sk89q.worldedit.regions.Region) new CuboidRegion(w, v(m.cubeMin), v(m.cubeMax)), (com.sk89q.worldedit.function.pattern.Pattern) rp);
         }
     }
 
     /** Shave off every outer face of a selection that is (almost) all bedrock or barrier, so the cube is
      *  only the minable inside (the owner, 2026-11-25). Returns null if nothing minable is left. */
-    static int[][] trimBedrock(World w, int[] a0, int[] b0) {
+    int[][] trimBedrock(World world, int[] a0, int[] b0) {
+        try (EditSession edit = session(world)) {
+            return trimBedrock((x, y, z) -> {
+                var type = edit.getBlock(BlockVector3.at(x, y, z)).getBlockType();
+                return type == BlockTypes.BEDROCK || type == BlockTypes.BARRIER;
+            }, a0, b0);
+        }
+    }
+
+    interface HardBlock { boolean test(int x, int y, int z); }
+
+    static int[][] trimBedrock(HardBlock w, int[] a0, int[] b0) {
         int[] a = a0.clone(), b = b0.clone();
         boolean changed = true;
         while (changed) {
@@ -187,27 +240,23 @@ final class Builder {
         return a[0] <= b[0] && a[1] <= b[1] && a[2] <= b[2] ? new int[][]{a, b} : null;
     }
 
-    private static double hard(World w, int[] a, int[] b, int axis, int at) {
+    private static double hard(HardBlock w, int[] a, int[] b, int axis, int at) {
         int n = 0, hard = 0;
         int[] lo = a.clone(), hi = b.clone();
         lo[axis] = hi[axis] = at;
         for (int x = lo[0]; x <= hi[0]; x++)
             for (int y = lo[1]; y <= hi[1]; y++)
                 for (int z = lo[2]; z <= hi[2]; z++) {
-                    Material t = w.getBlockAt(x, y, z).getType();
                     n++;
-                    if (t == Material.BEDROCK || t == Material.BARRIER) hard++;
+                    if (w.test(x, y, z)) hard++;
                 }
         return n == 0 ? 1 : (double) hard / n;
     }
 
-    static BlockState state(String id) {
-        if (id.startsWith("nexo:")) {
-            org.bukkit.block.data.BlockData d = Hooks.nexoBlockData(id.substring(5));
-            return d == null ? null : BukkitAdapter.adapt(d);
-        }
-        Material mat = Material.matchMaterial(id);
-        if (mat == null || !mat.isBlock()) return null;
-        return BukkitAdapter.adapt(mat.createBlockData());
+    private BlockState state(String id) {
+        if (id.startsWith("nexo:")) return custom.get(id);
+        String key = id.toLowerCase(Locale.ROOT);
+        var type = BlockTypes.get(key.indexOf(':') < 0 ? "minecraft:" + key : key);
+        return type == null ? null : type.getDefaultState();
     }
 }

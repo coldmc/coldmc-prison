@@ -15,8 +15,11 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -26,8 +29,10 @@ final class Mining implements Listener {
             BlockFace.NORTH, BlockFace.SOUTH, BlockFace.UP};
     private final Gameplay game;
     private final Prison plugin;
-    private final Map<Block, Broken> pending = new HashMap<>();
-    private final Set<Player> payouts = new HashSet<>();
+    private Map<Block, Broken> pending = new HashMap<>();
+    private final Set<Player> payouts = new LinkedHashSet<>();
+    private static final int PAYMENTS_PER_TICK = 8;
+    private boolean paying;
     private boolean paymentWarning;
     private final Map<Mine, Set<Pos>> veins = new HashMap<>();
     private record Broken(Mine mine, Player player, String id, boolean custom) {}
@@ -40,7 +45,9 @@ final class Mining implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void place(BlockPlaceEvent e) {
         Block b = e.getBlockPlaced();
-        if (game.at(b.getLocation()) instanceof Mine mine && mine.inCube(b.getLocation())) e.setCancelled(true);
+        if (!b.getWorld().getName().equals(plugin.worldName)) return;
+        Location at = b.getLocation();
+        if (game.at(at) instanceof Mine mine && mine.inCube(at)) e.setCancelled(true);
     }
 
     private boolean locked(Block block, Player player) {
@@ -75,8 +82,7 @@ final class Mining implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void broken(BlockBreakEvent e) {
         Block b = e.getBlock();
-        if (!b.getWorld().getName().equals(plugin.worldName)) return;
-        record(b, e.getPlayer(), Hooks.nexoId(b));
+        record(b, e.getPlayer(), null);
     }
 
     // Only registered if Nexo is installed. A cancelled vanilla event alone cannot award anything.
@@ -99,13 +105,15 @@ final class Mining implements Listener {
     }
 
     private void record(Block b, Player p, String custom) {
+        if (!b.getWorld().getName().equals(plugin.worldName) || !Progress.eligible(p)) return;
         Location loc = b.getLocation();
-        if (!(game.at(loc) instanceof Mine m) || !m.inCube(loc) || m.filling || !Progress.eligible(p)) return;
-        String id = custom == null ? b.getType().name() : "nexo:" + custom;
-        if (custom == null && (b.getType().isAir() || b.getType() == org.bukkit.Material.BARRIER
-                || b.getType() == org.bukkit.Material.BEDROCK)) return;
+        if (!(game.at(loc) instanceof Mine m) || !m.inCube(loc) || m.filling || pending.containsKey(b)) return;
+        if (custom == null) custom = Hooks.nexoId(b);
+        var type = b.getType();
+        if (custom == null && (type.isAir() || type == org.bukkit.Material.BARRIER
+                || type == org.bukkit.Material.BEDROCK)) return;
         if (pending.isEmpty()) Bukkit.getScheduler().runTask(plugin, () -> verify());
-        pending.putIfAbsent(b, new Broken(m, p, id, custom != null));
+        pending.put(b, new Broken(m, p, custom == null ? type.name() : "nexo:" + custom, custom != null));
     }
 
     void pay(Player player, boolean report) {
@@ -119,6 +127,25 @@ final class Mining implements Listener {
         if (report && amount != 0) player.sendMessage(amount < 0
                 ? "§eCoin payment unavailable. Your balance is saved."
                 : "§6Deposited " + Rules.coins(amount) + " coins.");
+    }
+
+    // Vault and player data belong on the server thread. Drain only the miners in this second's batch.
+    void startPayments() {
+        if (paying || payouts.isEmpty()) return;
+        paying = true;
+        payBatch(new ArrayList<>(payouts), 0);
+    }
+
+    private void payBatch(List<Player> batch, int start) {
+        if (plugin.game != game) return;
+        int end = Math.min(batch.size(), start + PAYMENTS_PER_TICK);
+        for (int i = start; i < end; i++) {
+            Player player = batch.get(i);
+            if (!player.isOnline()) payouts.remove(player);
+            else if (payouts.contains(player)) pay(player, false);
+        }
+        if (end < batch.size()) plugin.onMain(() -> payBatch(batch, end));
+        else paying = false;
     }
 
     void flush() {
@@ -146,13 +173,22 @@ final class Mining implements Listener {
 
     private void verify(Player leaving) {
         if (plugin.game != game) return;
-        Map<Block, Broken> batch = new HashMap<>(pending);
-        if (leaving == null) pending.clear();
+        if (pending.isEmpty()) return;
+        Map<Block, Broken> batch = pending;
+        if (leaving == null) pending = new HashMap<>();
         else {
-            batch.values().removeIf(hit -> hit.player != leaving);
-            pending.keySet().removeAll(batch.keySet());
+            batch = new HashMap<>();
+            var it = pending.entrySet().iterator();
+            while (it.hasNext()) {
+                var hit = it.next();
+                if (hit.getValue().player != leaving) continue;
+                batch.put(hit.getKey(), hit.getValue());
+                it.remove();
+            }
         }
         long now = System.currentTimeMillis();
+        boolean rush = game.rules.rush(now);
+        Map<Player, Progress> states = new HashMap<>();
         for (var entry : batch.entrySet()) {
             Block b = entry.getKey();
             Broken hit = entry.getValue();
@@ -163,7 +199,7 @@ final class Mining implements Listener {
             Set<Pos> nodes = veins.get(mine);
             boolean treasure = nodes != null && nodes.remove(new Pos(b));
             if (leaving == null && !p.isOnline()) continue;
-            Progress state = new Progress(p, game.rules, now);
+            Progress state = states.computeIfAbsent(p, player -> new Progress(player, game.rules, now));
             state.credit(mine);
             payouts.add(p);
             if (!mine.materials.contains(hit.id) || !game.unlocked(state, mine)) continue;
@@ -171,7 +207,6 @@ final class Mining implements Listener {
                     : plugin.extraExp.getOrDefault(hit.id, 0.0);
             if (leaving == null) Hooks.miningExp(p, xp, b.getLocation());
             Rules.Modifier mod = Rules.modifier(mine, state.day);
-            boolean rush = game.rules.rush(now);
             state.mined(mine, game.next(mine), mod, rush);
             if (treasure) {
                 int amount = mod == Rules.Modifier.DEEP ? 2 : 1;

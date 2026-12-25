@@ -110,7 +110,8 @@ final class Hooks {
                 r.setFlag(com.sk89q.worldguard.protection.flags.Flags.CHEST_ACCESS, D);
                 rm.addRegion(r);
             }
-            rm.save();
+            // The WorldGuard Region I/O timer persists dirty regions asynchronously.
+            // A forced save here rewrites every region in the world on the server thread.
             return true;
         } catch (Throwable t) {
             return false;
